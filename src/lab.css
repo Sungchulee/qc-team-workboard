@@ -6,6 +6,11 @@
 .lab-shell { max-width: 1680px; margin: 0 auto; }
 .lab-toolbar, .lab-section-head, .lab-filters { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .lab-toolbar { margin-bottom: 18px; }
+.lab-year-actions, .lab-annual-actions, .lab-annual-actions > div:last-child, .lab-person-buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lab-year-actions label { font-size: 12px; color: #475569; }
+.lab-year-actions select { padding: 7px; border: 1px solid #cbd5e1; border-radius: 7px; margin-left: 5px; }
+.lab-annual-actions { justify-content: space-between; }
+.lab-annual-actions p { color: #64748b; font-size: 12px; margin: 0; }
 .lab-toolbar h1 { margin: 0 0 4px; font-size: 26px; color: #172b4d; }
 .lab-toolbar p, .lab-panel > p, .lab-recommendations > p { margin: 0 0 15px; color: #64748b; font-size: 13px; }
 .lab-tabs { display: flex; gap: 7px; overflow-x: auto; border-bottom: 1px solid #d8e2ee; margin-bottom: 18px; }
@@ -61,6 +66,11 @@
 .lab-person-detail li small, .lab-muted { color: #64748b; }
 .lab-recommendations { padding: 12px; border: 1px solid #bfdbfe; border-radius: 9px; background: #f0f7ff; }
 .lab-dialog { width: min(520px, calc(100vw - 24px)); }
+.lab-proposal-dialog { width: min(1000px, calc(100vw - 24px)); }
+.lab-proposal-dialog .lab-proposal-list { max-height: 55vh; overflow: auto; border: 1px solid #dbe3ee; border-radius: 8px; padding: 12px; }
+.lab-proposal-dialog .lab-proposal-list h3 { margin: 14px 0 7px; }
+.lab-proposal-dialog .lab-proposal-list .lab-line { align-items: flex-start; }
+.lab-proposal-dialog .lab-proposal-list .lab-line b { flex: none; font-size: 12px; }
 .lab-dialog .form { display: grid; gap: 13px; }
 .lab-dialog .form h2 { margin: 0; }
 .lab-dialog .form p { margin: 0; color: #475569; font-size: 13px; }
