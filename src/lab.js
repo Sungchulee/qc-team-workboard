@@ -1,0 +1,326 @@
+import './lab.css'
+
+const KINDS = { daily: '아침·일일', equipment: '기기 정·부', fixed: '고정·지원', pipette: '피펫', group: '조편성' }
+const TYPES = Object.keys(KINDS)
+const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const today = () => new Date().toISOString().slice(0, 10)
+
+export function createLabManagement(supabase, currentProfile) {
+  const state = { people: [], duties: [], assignments: [], events: [], year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personId: '', loaded: false, error: '' }
+  const root = document.querySelector('#labTrack')
+  const admin = currentProfile.role === 'admin'
+  const peopleById = () => new Map(state.people.map((p) => [p.id, p]))
+  const dutiesById = () => new Map(state.duties.map((d) => [d.id, d]))
+  const name = (id) => peopleById().get(id)?.name || '미배정'
+  const roleOf = (d) => d.kind === 'equipment' ? 'deputy' : d.kind === 'group' ? 'member' : 'primary'
+  const assigned = (d, role, slot = 1) => state.assignments.find((a) => a.duty_id === d.id && a.assignment_role === role && a.slot === slot)
+  const workload = (id) => state.assignments.filter((a) => a.person_id === id && state.duties.some((d) => d.id === a.duty_id && d.active && d.kind !== 'group' && !(d.kind === 'equipment' && a.assignment_role === 'primary'))).length
+  const isAvailable = (p) => p.employment === '재직'
+  const isSME = (p) => p.job_role.includes('SME')
+  const isCompliance = (p) => p.team.includes('컴플라이언스')
+  const isMicro = (p) => p.team.includes('미생물')
+  const isEligible = (p, d, role, slot = 1) => {
+    if (!isAvailable(p) || (p.start_date && p.start_date > `${state.year}-12-31`) || (p.end_date && p.end_date < `${state.year}-01-01`)) return false
+    if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id && (a.slot !== slot || a.assignment_role !== role))) return false
+    if (d.kind === 'equipment') {
+      if (role === 'primary') return isSME(p)
+      const teams = d.allowed_teams.replaceAll(' ', '').split(',')
+      return p.equipment_allowed && p.level >= Math.max(3, d.min_level) && !isCompliance(p) && !isMicro(p) && !isSME(p)
+        && (!d.allowed_teams || teams.includes(p.team) || (d.allowed_teams.includes('제품분석팀') && /^제품분석.*팀$/.test(p.team)))
+    }
+    if (d.kind === 'daily') {
+      if (isCompliance(p)) return d.area.includes('3층') && d.area.includes('사무실') && d.category.includes('청소')
+      if (isMicro(p)) return false
+      if (!d.fixed_only && (!p.daily_allowed || isSME(p) || p.job_role.includes('팀장'))) return false
+      if (d.category === '청소/정리' && state.assignments.some((a) => a.person_id === p.id && a.duty_id !== d.id && state.duties.some((x) => x.id === a.duty_id && x.kind === 'daily' && x.category === '기기점검'))) return false
+      if (d.category === '기기점검' && state.assignments.some((a) => a.person_id === p.id && a.duty_id !== d.id && state.duties.some((x) => x.id === a.duty_id && x.kind === 'daily' && x.category === '청소/정리'))) return false
+      return true
+    }
+    if (d.kind === 'group') return p.group_allowed && !isCompliance(p) && !isMicro(p) && !isSME(p) && !p.job_role.includes('팀장')
+      && !state.assignments.some((a) => a.person_id === p.id && state.duties.some((x) => x.id === a.duty_id && x.kind === 'group' && x.id !== d.id))
+    if (d.kind === 'pipette') {
+      if (d.category !== '일반QC') return isMicro(p)
+      return p.equipment_allowed && p.level >= 3 && !isCompliance(p) && !isMicro(p) && !isSME(p)
+        && state.assignments.filter((a) => a.person_id === p.id && a.duty_id !== d.id && state.duties.some((x) => x.id === a.duty_id && x.kind === 'pipette' && x.category === '일반QC')).length < 2
+    }
+    return !isCompliance(p)
+  }
+  const candidates = (d, role, slot) => state.people.filter((p) => isEligible(p, d, role, slot)).sort((a, b) => {
+    if (d.kind === 'pipette' && a.join_month !== b.join_month) return String(b.join_month || '').localeCompare(String(a.join_month || ''))
+    if (d.kind === 'group') {
+      const count = (id) => state.assignments.filter((x) => x.duty_id === d.id && x.person_id === id).length
+      if (count(a.id) !== count(b.id)) return count(a.id) - count(b.id)
+    }
+    return workload(a.id) - workload(b.id) || a.name.localeCompare(b.name, 'ko')
+  })
+  const readAll = async (table, configure) => {
+    const rows = []
+    for (let offset = 0; ; offset += 1000) {
+      let query = supabase.from(table).select('*').range(offset, offset + 999)
+      if (configure) query = configure(query)
+      const { data, error } = await query
+      if (error) throw error
+      rows.push(...data)
+      if (data.length < 1000) return rows
+    }
+  }
+
+  async function load() {
+    root.innerHTML = '<div class="loading">시험실관리 자료를 불러오는 중입니다…</div>'
+    try {
+      const [people, duties, assignments, events, years] = await Promise.all([
+        readAll('lab_people', (q) => q.order('source_code')),
+        readAll('lab_duties', (q) => q.eq('year', state.year).order('code')),
+        readAll('lab_assignments', (q) => q.order('id')),
+        readAll('lab_assignment_events', (q) => q.order('id')),
+        readAll('lab_years', (q) => q.eq('year', state.year)),
+      ])
+      state.people = people
+      state.duties = duties
+      if (!people.some((p) => p.id === state.personId)) state.personId = people[0]?.id || ''
+      const ids = new Set(duties.map((d) => d.id))
+      state.assignments = assignments.filter((a) => ids.has(a.duty_id))
+      state.events = events.filter((e) => ids.has(e.duty_id)).reverse()
+      state.published = years[0]?.is_published || false
+      state.error = ''
+      state.loaded = true
+    } catch (error) {
+      state.error = error.code === '42P01' || error.code === 'PGRST205'
+        ? '시험실관리 데이터베이스가 아직 준비되지 않았습니다. 관리자에게 초기 설정을 요청해 주세요.'
+        : `시험실관리 자료를 불러오지 못했습니다. ${error.code ? `오류 코드: ${esc(error.code)}` : '잠시 후 다시 시도해 주세요.'}`
+    }
+    render()
+  }
+
+  const controls = () => `<div class="lab-toolbar">
+    <div><h1>시험실관리 · ${state.year} <span class="lab-publish-badge ${state.published ? 'published' : ''}">${state.published ? '게시 확정' : '엑셀 초안 검토 중'}</span></h1><p>연간 부업무 배정 · 중도 변경은 관리자 확정 후 이력에 기록</p></div>
+    <div>${admin ? `<button class="secondary" data-lab-publish>${state.published ? '검토 상태로 전환' : '게시 확정'}</button>` : ''}<button class="secondary" data-lab-refresh>새로고침</button></div>
+  </div><nav class="lab-tabs">${[
+    ['overview', '현황'], ['duties', '전체 배정표'], ['people', '인원마스터'], ['history', '변경이력'], ['print', 'A3 출력']
+  ].map(([key, label]) => `<button type="button" data-lab-tab="${key}" class="${state.tab === key ? 'active' : ''}">${label}</button>`).join('')}</nav>`
+  function render() {
+    if (state.error) {
+      root.innerHTML = `<section class="lab-panel"><h1>시험실관리</h1><p class="error">${state.error}</p><button class="primary" data-lab-refresh>다시 시도</button></section>`
+    } else {
+      root.innerHTML = `<section class="lab-shell">${controls()}${state.tab === 'overview' ? overview()
+        : state.tab === 'duties' ? dutiesView() : state.tab === 'people' ? peopleView()
+          : state.tab === 'history' ? historyView() : printView()}</section>${admin ? assignmentDialog() + dutyDialog() : ''}`
+    }
+    root.querySelector('[data-lab-refresh]').onclick = load
+    root.querySelectorAll('[data-lab-tab]').forEach((b) => { b.onclick = () => { state.tab = b.dataset.labTab; render() } })
+    bind()
+  }
+  const gapCount = () => state.duties.filter((d) => d.active).reduce((n, d) => n + Array.from({ length: d.slots }, (_, i) => assigned(d, roleOf(d), i + 1) ? 0 : 1).reduce((a, b) => a + b, 0), 0)
+  const issues = () => state.assignments.filter((a) => {
+    const d = dutiesById().get(a.duty_id), p = peopleById().get(a.person_id)
+    return d && p && (!isAvailable(p) || (d.kind === 'equipment' && a.assignment_role === 'deputy' && (p.level < 3 || !p.equipment_allowed)))
+  })
+  function overview() {
+    const assignedPeople = new Set(state.assignments.map((a) => a.person_id)).size
+    const counts = TYPES.map((kind) => `<button class="lab-stat" data-lab-kind="${kind}"><small>${KINDS[kind]}</small><strong>${state.duties.filter((d) => d.kind === kind && d.active).length}</strong><span>업무 보기 →</span></button>`).join('')
+    const gap = state.duties.filter((d) => d.active && Array.from({ length: d.slots }, (_, i) => !assigned(d, roleOf(d), i + 1)).some(Boolean)).slice(0, 12)
+    return `<div class="lab-metrics"><div class="lab-stat"><small>등록 인원</small><strong>${state.people.length}</strong><span>업무 보유 ${assignedPeople}명</span></div><div class="lab-stat"><small>미배정 자리</small><strong>${gapCount()}</strong><span>초안 확인 필요</span></div><div class="lab-stat"><small>자격·재직 확인</small><strong>${issues().length}</strong><span>재배정 검토</span></div></div>
+      <div class="lab-kind-grid">${counts}</div><div class="lab-columns"><div class="lab-panel"><h2>검토할 빈자리</h2><p>엑셀 초안의 추천은 확정 배정이 아닙니다. 필요 인원과 적격성을 확인해 주세요.</p>${gap.length ? gap.map((d) => `<div class="lab-line"><span>${esc(d.code)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${Array.from({ length: d.slots }, (_, i) => i + 1).find((i) => !assigned(d, roleOf(d), i))}">배정</button></div>`).join('') : '<p>빈자리가 없습니다.</p>'}</div>
+      <div class="lab-panel"><h2>인원 변동 확인</h2><p>퇴사·휴직 또는 자격 변경 후 남아 있는 배정을 확인합니다.</p>${issues().slice(0, 12).map((a) => { const d = dutiesById().get(a.duty_id); return `<div class="lab-line"><span>${esc(name(a.person_id))} · ${esc(d.code)} ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button></div>` }).join('') || '<p>확인이 필요한 담당자가 없습니다.</p>'}</div></div>`
+  }
+  function dutyRow(d) {
+    const role = roleOf(d)
+    const cell = (r, slot) => { const a = assigned(d, r, slot); const p = a && peopleById().get(a.person_id)
+      return `<span class="lab-assignee ${p && !isAvailable(p) ? 'lab-invalid' : ''}">${p ? esc(p.name) : '<em>미배정</em>'}</span>${admin ? `<button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${slot}" data-lab-role="${r}">${a ? '변경' : '배정'}</button>` : ''}` }
+    return `<tr class="${d.active ? '' : 'lab-disabled'}"><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td><b>${esc(d.title)}</b><small>${esc(d.category)}${d.detail ? ` · ${esc(d.detail)}` : ''}</small></td>
+      <td>${esc(d.frequency)}${admin ? `<button class="lab-edit" data-lab-edit-duty="${d.id}">업무 수정</button>` : ''}</td><td>${d.kind === 'equipment' ? `<div class="lab-assignment">정 ${cell('primary', 1)}</div>` : ''}
+      ${Array.from({ length: d.slots }, (_, i) => `<div class="lab-assignment">${d.kind === 'equipment' ? '부 ' : d.slots > 1 ? `${i + 1} ` : ''}${cell(role, i + 1)}</div>`).join('')}</td></tr>`
+  }
+  function dutiesView() {
+    const filtered = state.duties.filter((d) => (state.kind === 'all' || d.kind === state.kind)
+      && `${d.code} ${d.title} ${d.area} ${d.category} ${state.assignments.filter((a) => a.duty_id === d.id).map((a) => name(a.person_id)).join(' ')}`.toLowerCase().includes(state.search.toLowerCase()))
+    return `<section class="lab-panel"><div class="lab-filters"><label>업무 유형 <select id="labKind"><option value="all">전체</option>${TYPES.map((k) => `<option value="${k}" ${state.kind === k ? 'selected' : ''}>${KINDS[k]}</option>`).join('')}</select></label><label>검색 <input id="labSearch" value="${esc(state.search)}" placeholder="업무명·관리번호·구역" /></label><span>${filtered.length}건</span>${admin ? '<button class="primary" data-lab-add-duty>+ 부업무 등록</button>' : ''}</div>
+      <div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>ID</th><th>구역</th><th>업무 · 조건</th><th>주기</th><th>담당자</th></tr></thead><tbody>${filtered.map(dutyRow).join('')}</tbody></table></div></section>`
+  }
+  function personDetail(p) {
+    const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter((x) => x.d && x.d.active)
+    return `<div class="lab-person-detail"><h3>${esc(p.name)} <small>${esc(p.team)} · ${esc(p.job_role)} · Level ${p.level ?? '—'} · ${esc(p.employment)}</small></h3>
+      ${TYPES.map((kind) => { const selected = items.filter((x) => x.d.kind === kind); return `<div><b>${KINDS[kind]} (${selected.length})</b><ul>${selected.map(({ d, a }) => `<li>${esc(d.title)} <small>${esc(d.code)}${a.assignment_role === 'deputy' ? ' · 부' : a.assignment_role === 'primary' && kind === 'equipment' ? ' · 정' : ''}</small>${admin ? ` <button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</li>`).join('') || '<li class="lab-muted">해당 업무 없음</li>'}</ul></div>` }).join('')}</div>`
+  }
+  function suggestions(p) {
+    if (!isAvailable(p) || workload(p.id) > 1) return []
+    return state.assignments.map((a) => ({ a, d: dutiesById().get(a.duty_id), from: peopleById().get(a.person_id) }))
+      .filter(({ a, d, from }) => d && from && from.id !== p.id && d.active && !d.fixed_only && d.kind !== 'fixed' && d.kind !== 'group'
+        && !(d.kind === 'equipment' && a.assignment_role === 'primary') && workload(from.id) > workload(p.id) + 1
+        && isEligible(p, d, a.assignment_role, a.slot))
+      .sort((x, y) => workload(y.from.id) - workload(x.from.id) || x.d.code.localeCompare(y.d.code)).slice(0, 2)
+  }
+  function peopleView() {
+    const p = state.people.find((item) => item.id === state.personId) || state.people[0]
+    const all = state.people
+    return `<div class="lab-columns lab-person-layout"><section class="lab-panel"><div class="lab-section-head"><h2>인원마스터</h2>${admin ? '<button class="primary" data-lab-add-person>+ 인원 추가</button>' : ''}</div><p>일일·기기 부·조별 참여 허용과 Level을 관리합니다. 인사 변동 시 배정표에서 이관을 확정하세요.</p>
+      <div class="lab-people-list">${all.map((x) => `<button class="lab-person-choice ${p?.id === x.id ? 'active' : ''}" data-lab-person="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.team)} · ${esc(x.employment)}</span><em>${workload(x.id)}건</em></button>`).join('')}</div></section>
+      <section class="lab-panel">${p ? `<div class="lab-section-head"><h2>${esc(p.name)} · 배정 현황</h2><span>${workload(p.id)}건</span></div>
+      ${admin ? `<form id="labPersonForm" class="lab-person-form"><label>이름<input name="name" maxlength="60" required value="${esc(p.name)}" /></label><label>소속<input name="team" maxlength="100" value="${esc(p.team)}" /></label><label>역할<input name="job_role" maxlength="100" value="${esc(p.job_role)}" /></label><label>Level<select name="level">${['','1','2','3','4'].map((v) => `<option value="${v}" ${String(p.level ?? '') === v ? 'selected' : ''}>${v || '미정'}</option>`).join('')}</select></label>
+      <label>상태<select name="employment">${['재직','휴직','퇴사','전배','입사예정'].map((v) => `<option ${p.employment === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label>입사연월<input name="join_month" pattern="[0-9]{4}-[0-9]{2}" placeholder="YYYY-MM" value="${esc(p.join_month)}" /></label>
+      <label>배정 시작일<input name="start_date" type="date" value="${esc(p.start_date)}" /></label><label>배정 종료일<input name="end_date" type="date" value="${esc(p.end_date)}" /></label>
+      <label class="lab-check"><input name="daily_allowed" type="checkbox" ${p.daily_allowed ? 'checked' : ''} />일일 참여 허용</label><label class="lab-check"><input name="equipment_allowed" type="checkbox" ${p.equipment_allowed ? 'checked' : ''} />기기 부 참여 허용</label><label class="lab-check"><input name="group_allowed" type="checkbox" ${p.group_allowed ? 'checked' : ''} />조별 참여 허용</label>
+      <label class="lab-wide">메모<textarea name="notes">${esc(p.notes)}</textarea></label><button class="primary" type="submit">인원 정보 저장</button></form>` : ''}
+      ${personDetail(p)}${admin && suggestions(p).length ? `<div class="lab-recommendations"><h3>신규·저업무 인원에게 추천 이관</h3><p>업무가 많은 담당자로부터 최대 2건을 제안합니다. 각 건을 확인해 확정하세요.</p>${suggestions(p).map(({ a, d, from }) => `<div class="lab-line"><span>${esc(from.name)} → ${esc(p.name)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}" data-lab-target="${p.id}">이관 검토</button></div>`).join('')}</div>` : ''}` : '<p>등록된 인원이 없습니다.</p>'}</section></div>`
+  }
+  function historyView() {
+    return `<section class="lab-panel"><h2>2027년 이후 변경이력</h2><p>초기 배정은 이력에 넣지 않았습니다. 이후 확정한 변경은 원담당자, 새 담당자, 적용일, 사유를 함께 표시합니다.</p><div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>기록 시각</th><th>적용일</th><th>업무</th><th>원담당 → 새담당</th><th>변경 사유</th></tr></thead><tbody>${state.events.map((e) => { const d = dutiesById().get(e.duty_id); return `<tr><td>${esc(new Date(e.changed_at).toLocaleString('ko-KR'))}</td><td>${esc(e.effective_date)}</td><td>${esc(d?.code)} · ${esc(d?.title)}</td><td><b>${esc(name(e.from_person_id))} → ${esc(name(e.to_person_id))}</b></td><td>${esc(e.reason)}</td></tr>` }).join('') || '<tr><td colspan="5">아직 변경이력이 없습니다.</td></tr>'}</tbody></table></div></section>`
+  }
+  const page = (heading, rows) => `<section class="lab-print-page"><h2>Q-Flow · ${state.year} ${heading}${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · 담당 변경 시 사이트의 변경이력 확인</p><table><thead><tr><th>ID</th><th>구역</th><th>업무</th><th>담당</th><th>주기</th></tr></thead><tbody>${rows.map((d) => `<tr><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td>${esc(d.title)}</td><td>${d.kind === 'equipment' ? `정 ${esc(name(assigned(d, 'primary')?.person_id))} / 부 ` : ''}${Array.from({ length: d.slots }, (_, i) => esc(name(assigned(d, roleOf(d), i + 1)?.person_id))).join(' · ')}</td><td>${esc(d.frequency)}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 담당자 및 자격 확인'}</footer></section>`
+  function printPersonCards() {
+    return state.people.flatMap((p) => {
+      const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter(({ d }) => d?.active)
+        .sort((a, b) => TYPES.indexOf(a.d.kind) - TYPES.indexOf(b.d.kind) || a.d.code.localeCompare(b.d.code))
+      const total = Math.max(1, Math.ceil(items.length / 30))
+      return Array.from({ length: total }, (_, i) => `<div class="lab-print-person"><h3>${esc(p.name)} ${total > 1 ? `(${i + 1}/${total})` : ''}<small>${esc(p.team)} · ${esc(p.employment)} · ${items.length}건</small></h3>
+        <ul>${items.slice(i * 30, i * 30 + 30).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>${esc(d.code)}</small></li>`).join('') || '<li>배정된 업무 없음</li>'}</ul></div>`)
+    })
+  }
+  function printView() {
+    const dutyPages = TYPES.flatMap((kind) => {
+      const items = state.duties.filter((d) => d.active && d.kind === kind)
+      return Array.from({ length: Math.ceil(items.length / 42) }, (_, i) => page(`${KINDS[kind]} 배정표 (${i + 1}/${Math.ceil(items.length / 42)})`, items.slice(i * 42, i * 42 + 42)))
+    }).join('')
+    const cards = printPersonCards()
+    const personPages = Array.from({ length: Math.ceil(cards.length / 6) }, (_, i) => `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 6)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())}</p><div class="lab-print-people">${cards.slice(i * 6, i * 6 + 6).join('')}</div></section>`).join('')
+    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표는 유형별 여러 장으로, 인원별 목록은 업무량에 따라 여러 장으로 출력합니다. 브라우저 인쇄 설정에서 A3·가로 방향을 선택해 주세요.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="people">인원별 업무 인쇄</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
+  }
+  function assignmentDialog() {
+    return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form"><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />
+      <label>새 담당자<select name="person_id"></select></label><label>적용일<input name="effective_date" type="date" required value="${state.year}-01-01" /></label><label>변경 사유<input name="reason" maxlength="300" required minlength="2" placeholder="예: 휴직에 따른 인수인계" /></label>
+      <p class="lab-muted">확정 시 기존 담당자 → 새 담당자 이력이 남습니다. 업무 교육·자격은 별도로 확인해 주세요.</p><div class="modal-actions"><button type="button" class="secondary" data-lab-cancel>취소</button><button class="primary" type="submit">변경 확정</button></div></form></dialog>`
+  }
+  function dutyDialog() {
+    return `<dialog id="labDutyDialog" class="lab-dialog"><form id="labDutyForm" class="form"><h2 id="labDutyHeading">부업무 등록</h2>
+      <input name="id" type="hidden" /><label>업무 ID<input name="code" maxlength="60" required placeholder="예: SUP-2027-01" /></label>
+      <label>업무 유형<select name="kind">${TYPES.map((k) => `<option value="${k}">${KINDS[k]}</option>`).join('')}</select></label>
+      <label>업무명<input name="title" maxlength="200" required /></label><label>구역<input name="area" maxlength="100" placeholder="예: 2층 이화학시험실" /></label>
+      <label>세부 분류<input name="category" maxlength="80" placeholder="청소/정리, 기기점검, 일반QC 등" /></label>
+      <label>수행 주기<input name="frequency" maxlength="100" placeholder="매일 아침 / 월 1회" /></label>
+      <label>필요 인원<input name="slots" type="number" min="1" max="30" required value="1" /></label>
+      <label>기기 부 최소 Level<input name="min_level" type="number" min="1" max="4" required value="3" /></label>
+      <label>기기 부 허용 소속 (쉼표 구분)<input name="allowed_teams" maxlength="300" placeholder="원자재분석팀, 제품분석팀" /></label>
+      <label>상세 내용<textarea name="detail" maxlength="2000"></textarea></label>
+      <label class="lab-check"><input name="fixed_only" type="checkbox" /> 지정 고정업무 (일반 자동 추천 제외)</label>
+      <label class="lab-check"><input name="active" type="checkbox" checked /> 운영 중</label>
+      <p class="lab-muted">업무를 등록한 뒤 담당자를 별도로 배정합니다. 기존 업무의 ID·유형을 바꾸면 이력 해석이 어려울 수 있습니다.</p>
+      <div class="modal-actions"><button type="button" class="secondary" data-lab-duty-cancel>취소</button><button type="submit" class="primary">업무 저장</button></div></form></dialog>`
+  }
+  function openDuty(d = null) {
+    const dialog = root.querySelector('#labDutyDialog'), form = dialog.querySelector('form')
+    form.reset()
+    form.elements.id.value = d?.id || ''
+    dialog.querySelector('#labDutyHeading').textContent = d ? '부업무 수정' : '부업무 등록'
+    for (const key of ['code','kind','title','area','category','frequency','slots','min_level','allowed_teams','detail']) {
+      if (d) form.elements[key].value = d[key] ?? ''
+    }
+    form.elements.fixed_only.checked = Boolean(d?.fixed_only)
+    form.elements.active.checked = d ? d.active : true
+    const hasAssignments = d && state.assignments.some((a) => a.duty_id === d.id)
+    form.elements.code.disabled = Boolean(hasAssignments)
+    form.elements.kind.disabled = Boolean(hasAssignments)
+    dialog.showModal()
+  }
+  async function saveDuty(event) {
+    event.preventDefault()
+    const form = event.currentTarget, data = new FormData(form), id = data.get('id')
+    const payload = Object.fromEntries(['title','area','category','frequency','allowed_teams','detail'].map((k) => [k, String(data.get(k) || '').trim()]))
+    payload.slots = Number(data.get('slots'))
+    payload.min_level = Math.max(3, Number(data.get('min_level')))
+    payload.fixed_only = data.get('fixed_only') === 'on'
+    payload.active = data.get('active') === 'on'
+    if (!form.elements.code.disabled) payload.code = String(data.get('code') || '').trim()
+    if (!form.elements.kind.disabled) payload.kind = data.get('kind')
+    if (!id) payload.year = state.year
+    if (id && state.assignments.some((a) => a.duty_id === id && a.slot > payload.slots)) return alert('이미 배정된 순번보다 필요 인원을 줄일 수 없습니다.')
+    const button = form.querySelector('[type="submit"]'); button.disabled = true
+    const { error } = id ? await supabase.from('lab_duties').update(payload).eq('id', id)
+      : await supabase.from('lab_duties').insert(payload)
+    button.disabled = false
+    if (error) return alert(`업무를 저장하지 못했습니다: ${error.message}`)
+    root.querySelector('#labDutyDialog').close()
+    await load()
+  }
+  function openAssignment(button) {
+    if (!admin) return
+    const d = state.duties.find((x) => x.id === button.dataset.labOpen)
+    if (!d) return
+    const slot = Number(button.dataset.labSlot || 1), role = button.dataset.labRole || roleOf(d)
+    const a = assigned(d, role, slot)
+    const dialog = root.querySelector('#labAssignDialog'), form = dialog.querySelector('form')
+    form.elements.duty_id.value = d.id; form.elements.slot.value = slot; form.elements.role.value = role
+    dialog.querySelector('#labAssignTitle').textContent = `${d.code} · ${d.title} (${role === 'deputy' ? '부' : role === 'primary' && d.kind === 'equipment' ? '정' : slot + '번'})`
+    dialog.querySelector('#labAssignFrom').textContent = `현재 담당: ${name(a?.person_id)}`
+    const target = button.dataset.labTarget || a?.person_id || ''
+    const options = candidates(d, role, slot)
+    form.elements.person_id.innerHTML = `<option value="">미배정으로 변경</option>${options.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.team)} · ${workload(p.id)}건</option>`).join('')}`
+    if (a && !options.some((p) => p.id === a.person_id)) form.elements.person_id.insertAdjacentHTML('beforeend', `<option value="${a.person_id}">${esc(name(a.person_id))} · 현재 담당 (재직·자격 확인)</option>`)
+    form.elements.person_id.value = target
+    form.elements.effective_date.value = state.year === new Date().getFullYear() ? today() : `${state.year}-01-01`
+    dialog.showModal()
+  }
+  async function saveAssignment(event) {
+    event.preventDefault()
+    const form = event.currentTarget, data = new FormData(form)
+    const button = form.querySelector('[type="submit"]'); button.disabled = true
+    const { error } = await supabase.rpc('lab_set_assignment', {
+      p_duty_id: data.get('duty_id'), p_slot: Number(data.get('slot')), p_role: data.get('role'),
+      p_person_id: data.get('person_id') || null, p_reason: data.get('reason').trim(), p_effective_date: data.get('effective_date')
+    })
+    button.disabled = false
+    if (error) { alert(`배정을 저장하지 못했습니다: ${error.message}`); return }
+    root.querySelector('#labAssignDialog').close()
+    await load()
+  }
+  async function savePerson(event) {
+    event.preventDefault()
+    const form = event.currentTarget, data = new FormData(form)
+    const payload = Object.fromEntries(['name','team','job_role','employment','join_month','start_date','end_date','notes'].map((k) => [k, String(data.get(k) || '').trim()]))
+    payload.level = data.get('level') ? Number(data.get('level')) : null
+    for (const key of ['daily_allowed','equipment_allowed','group_allowed']) payload[key] = data.get(key) === 'on'
+    for (const key of ['join_month','start_date','end_date']) if (!payload[key]) payload[key] = null
+    if (payload.join_month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(payload.join_month)) return alert('입사연월은 YYYY-MM으로 입력해 주세요.')
+    const button = form.querySelector('[type="submit"]'); button.disabled = true
+    const { error } = await supabase.from('lab_people').update(payload).eq('id', state.personId)
+    button.disabled = false
+    if (error) return alert(`인원 정보를 저장하지 못했습니다: ${error.message}`)
+    await load()
+  }
+  async function addPerson() {
+    const personName = prompt('추가할 인원의 이름을 입력해 주세요.')?.trim()
+    if (!personName) return
+    const { data, error } = await supabase.from('lab_people').insert({ name: personName, employment: '입사예정', job_role: '시험자' }).select('id').single()
+    if (error) return alert(`인원을 추가하지 못했습니다: ${error.message}`)
+    state.personId = data.id
+    await load()
+  }
+  async function togglePublished() {
+    const action = state.published ? '검토 상태로 되돌립니다' : `게시를 확정합니다. 현재 미배정 ${gapCount()}자리, 자격·재직 확인 ${issues().length}건입니다`
+    if (!confirm(`${action}. 계속하시겠습니까?`)) return
+    const { error } = await supabase.from('lab_years').update({
+      is_published: !state.published, published_at: state.published ? null : new Date().toISOString()
+    }).eq('year', state.year)
+    if (error) return alert(`게시 상태를 바꾸지 못했습니다: ${error.message}`)
+    await load()
+  }
+  function bind() {
+    root.querySelectorAll('[data-lab-kind]').forEach((b) => { b.onclick = () => { state.kind = b.dataset.labKind; state.tab = 'duties'; render() } })
+    root.querySelectorAll('[data-lab-open]').forEach((b) => { b.onclick = () => openAssignment(b) })
+    root.querySelectorAll('[data-lab-person]').forEach((b) => { b.onclick = () => { state.personId = b.dataset.labPerson; render() } })
+    const kind = root.querySelector('#labKind'), search = root.querySelector('#labSearch')
+    if (kind) kind.onchange = () => { state.kind = kind.value; render() }
+    if (search) search.oninput = () => { state.search = search.value; const pos = search.selectionStart; render(); root.querySelector('#labSearch').focus(); root.querySelector('#labSearch').setSelectionRange(pos, pos) }
+    root.querySelector('[data-lab-add-person]')?.addEventListener('click', addPerson)
+    root.querySelector('[data-lab-publish]')?.addEventListener('click', togglePublished)
+    root.querySelector('#labPersonForm')?.addEventListener('submit', savePerson)
+    root.querySelector('#labAssignForm')?.addEventListener('submit', saveAssignment)
+    root.querySelector('[data-lab-cancel]')?.addEventListener('click', () => root.querySelector('#labAssignDialog').close())
+    root.querySelector('[data-lab-add-duty]')?.addEventListener('click', () => openDuty())
+    root.querySelectorAll('[data-lab-edit-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labEditDuty)) })
+    root.querySelector('#labDutyForm')?.addEventListener('submit', saveDuty)
+    root.querySelector('[data-lab-duty-cancel]')?.addEventListener('click', () => root.querySelector('#labDutyDialog').close())
+    root.querySelectorAll('[data-lab-print]').forEach((b) => { b.onclick = () => { root.dataset.print = b.dataset.labPrint; window.print(); root.dataset.print = '' } })
+  }
+
+  return { show: async () => { if (!state.loaded) await load(); else render() } }
+}

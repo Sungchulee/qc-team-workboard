@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import './styles.css'
+import { createLabManagement } from './lab.js'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -44,6 +45,7 @@ function startApp() {
     view: 'team',
     draggedTaskId: null,
     suppressClick: false,
+    activeTrack: 'schedule',
   }
 
   const statusName = { plan: '예정', working: '진행 중', review: '검토 대기', delay: '지연·이슈', done: '완료' }
@@ -205,9 +207,10 @@ function startApp() {
     app.innerHTML = `
       <header class="topbar">
         <div class="brand"><span class="brand-mark">Q</span><span>Q-Flow (큐플로우)</span><span class="brand-sub">제품분석1팀 · Schedule</span></div>
+        <nav class="track-nav" aria-label="Q-Flow 기능 선택"><button type="button" id="scheduleTrackButton" class="active">주간업무</button><button type="button" id="labTrackButton">시험실관리</button></nav>
         <div class="account"><span class="account-name">${escapeHtml(state.profile.display_name)} <small>${escapeHtml(state.profile.email)}</small></span><span class="role-badge">${admin ? '관리자' : '사용자'}</span>${admin ? '<button id="manageUsers" class="secondary">사용자 관리</button>' : ''}<button id="logout" class="secondary">로그아웃</button></div>
       </header>
-      <main>
+      <div id="scheduleTrack"><main>
         <section class="heading">
           <div><h1>팀 주간 시험업무</h1><p>업무 카드를 드래그해 날짜와 담당자를 변경할 수 있습니다.</p></div>
           <div class="heading-actions"><button id="refresh" class="secondary">새로고침</button><button id="newTask" class="primary">+ 업무 등록</button></div>
@@ -241,7 +244,8 @@ function startApp() {
         </section>
         <section class="board-wrap"><div class="board" id="board"><div class="loading">일정을 불러오는 중입니다…</div></div></section>
         <div class="legend"><span><i class="dot plan"></i>예정</span><span><i class="dot working"></i>진행 중</span><span><i class="dot review"></i>검토 대기</span><span><i class="dot delay"></i>지연·이슈</span><span><i class="dot done"></i>완료</span><span>※ 공식 시험기록은 LIMS 및 관련 기록서에서 관리</span></div>
-      </main>
+      </main></div>
+      <div id="labTrack" class="hidden"></div>
       <dialog id="taskDialog">
         <div class="modal-head"><h2 id="modalTitle">업무 등록</h2><button class="close" id="closeDialog" aria-label="닫기">×</button></div>
         <form class="form" id="taskForm">
@@ -284,6 +288,18 @@ function startApp() {
       <div class="toast" id="toast"></div>`
 
     bindWorkspaceEvents()
+    const lab = createLabManagement(supabase, state.profile)
+    const switchTrack = (track) => {
+      state.activeTrack = track
+      document.querySelector('#scheduleTrack').classList.toggle('hidden', track !== 'schedule')
+      document.querySelector('#labTrack').classList.toggle('hidden', track !== 'lab')
+      document.querySelector('#scheduleTrackButton').classList.toggle('active', track === 'schedule')
+      document.querySelector('#labTrackButton').classList.toggle('active', track === 'lab')
+      if (track === 'lab') lab.show()
+    }
+    document.querySelector('#scheduleTrackButton').onclick = () => switchTrack('schedule')
+    document.querySelector('#labTrackButton').onclick = () => switchTrack('lab')
+    if (state.activeTrack === 'lab') switchTrack('lab')
   }
 
   function bindWorkspaceEvents() {
