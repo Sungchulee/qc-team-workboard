@@ -139,8 +139,9 @@ begin
     raise exception '적용일은 해당 운영 연도여야 합니다';
   end if;
   if p_slot < 1 or p_slot > d.slots then raise exception '담당자 순번이 업무의 필요 인원을 초과했습니다'; end if;
-  if p_role <> case d.kind when 'equipment' then 'deputy' when 'group' then 'member' else 'primary' end
-    and not (d.kind = 'equipment' and p_role = 'primary') then
+  if (d.kind = 'equipment' and p_role not in ('primary', 'deputy'))
+    or (d.kind = 'group' and p_role <> 'member')
+    or (d.kind not in ('equipment', 'group') and p_role <> 'primary') then
     raise exception '업무 유형에 맞지 않는 배정 역할입니다';
   end if;
   select person_id into previous_id from public.lab_assignments
