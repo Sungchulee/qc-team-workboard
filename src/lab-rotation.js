@@ -1,6 +1,5 @@
 // Deterministic draft allocator. The server validates every proposed assignment before saving.
 export function planLabYear({ people, duties, assignments, targetYear, mode = 'rotate' }) {
-  const targetDate = `${targetYear}-01-01`
   const byId = new Map(people.map((p) => [p.id, p]))
   const dutyById = new Map(duties.map((d) => [d.id, d]))
   const prior = new Map(assignments.map((a) => [`${a.duty_id}:${a.assignment_role}:${a.slot}`, a.person_id]))
@@ -11,7 +10,6 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const key = (d, role, slot) => `${d.id}:${role}:${slot}`
   const priorFor = (d, role, slot) => prior.get(key(d, role, slot)) || null
   const available = (p) => p && !p.is_hidden && p.employment === '재직'
-    && (!p.start_date || p.start_date <= targetDate) && (!p.end_date || p.end_date >= targetDate)
   const isSME = (p) => p.job_role.includes('SME')
   const compliance = (p) => p.team.includes('컴플라이언스')
   const micro = (p) => p.team.includes('미생물')
@@ -23,7 +21,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const pipetteCount = (id) => current.filter((a) => a.person_id === id && dutyById.get(a.duty_id)?.kind === 'pipette'
     && dutyById.get(a.duty_id)?.category === '일반QC').length
   const eligible = (p, d, role) => {
-    if (!available(p) || sameDuty(d, p.id)) return false
+    if (!available(p) || sameDuty(d, p.id) || (p.recommendation_excluded ?? p.job_role.includes('지원업무'))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
       if (!p.equipment_allowed || (p.level || 0) < Math.max(3, d.min_level) || compliance(p) || micro(p) || isSME(p)) return false
@@ -71,7 +69,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
       const id = priorFor(x.duty, x.role, x.slot)
       const p = byId.get(id)
       const keepExistingPrimary = x.duty.kind === 'equipment' && x.role === 'primary' && available(p)
-      place(x.duty, x.role, x.slot, id && (keepExistingPrimary || eligible(p, x.duty, x.role)) ? id : null)
+      const keepExistingFixed = (x.duty.fixed_only || ['DY-001','DY-002'].includes(x.duty.code)) && available(p)
+      place(x.duty, x.role, x.slot, id && (keepExistingPrimary || keepExistingFixed || eligible(p, x.duty, x.role)) ? id : null)
     }
   }
   const flexible = slots.filter((x) => mode === 'fill' ? !priorFor(x.duty, x.role, x.slot) && !fixed(x) : !fixed(x))

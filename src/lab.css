@@ -65,6 +65,7 @@
 .lab-person-detail ul { padding-left: 19px; margin: 4px 0; line-height: 1.5; font-size: 12px; }
 .lab-person-detail li small, .lab-muted { color: #64748b; }
 .lab-recommendations { padding: 12px; border: 1px solid #bfdbfe; border-radius: 9px; background: #f0f7ff; }
+.lab-recommendation-list { max-height: 420px; overflow: auto; }
 .lab-dialog { width: min(520px, calc(100vw - 24px)); }
 .lab-proposal-dialog { width: min(1000px, calc(100vw - 24px)); }
 .lab-proposal-dialog .lab-proposal-list { max-height: 55vh; overflow: auto; border: 1px solid #dbe3ee; border-radius: 8px; padding: 12px; }

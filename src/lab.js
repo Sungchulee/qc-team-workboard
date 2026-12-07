@@ -21,7 +21,7 @@ export function createLabManagement(supabase, currentProfile) {
   const isCompliance = (p) => p.team.includes('컴플라이언스')
   const isMicro = (p) => p.team.includes('미생물')
   const isEligible = (p, d, role, slot = 1) => {
-    if (!isAvailable(p) || (p.start_date && p.start_date > `${state.year}-12-31`) || (p.end_date && p.end_date < `${state.year}-01-01`)) return false
+    if (!isAvailable(p)) return false
     if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id && (a.slot !== slot || a.assignment_role !== role))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
@@ -145,12 +145,14 @@ export function createLabManagement(supabase, currentProfile) {
       ${TYPES.map((kind) => { const selected = items.filter((x) => x.d.kind === kind); return `<div><b>${KINDS[kind]} (${selected.length})</b><ul>${selected.map(({ d, a }) => `<li>${esc(d.title)} <small>${esc(d.code)}${a.assignment_role === 'deputy' ? ' · 부' : a.assignment_role === 'primary' && kind === 'equipment' ? ' · 정' : ''}</small>${admin ? ` <button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</li>`).join('') || '<li class="lab-muted">해당 업무 없음</li>'}</ul></div>` }).join('')}</div>`
   }
   function suggestions(p) {
-    if (!isAvailable(p) || workload(p.id) > 1) return []
+    const excluded = (person) => person.recommendation_excluded ?? person.job_role.includes('지원업무')
+    if (!isAvailable(p) || excluded(p)) return []
     return state.assignments.map((a) => ({ a, d: dutiesById().get(a.duty_id), from: peopleById().get(a.person_id) }))
-      .filter(({ a, d, from }) => d && from && from.id !== p.id && d.active && !d.fixed_only && d.kind !== 'fixed' && d.kind !== 'group'
-        && !(d.kind === 'equipment' && a.assignment_role === 'primary') && workload(from.id) > workload(p.id) + 1
+      .filter(({ a, d, from }) => d && from && from.id !== p.id && !excluded(from) && d.active && !d.fixed_only && d.kind !== 'fixed'
+        && !(d.kind === 'equipment' && a.assignment_role === 'primary')
+        && (d.kind === 'group' || workload(from.id) > workload(p.id))
         && isEligible(p, d, a.assignment_role, a.slot))
-      .sort((x, y) => workload(y.from.id) - workload(x.from.id) || x.d.code.localeCompare(y.d.code)).slice(0, 2)
+      .sort((x, y) => workload(y.from.id) - workload(x.from.id) || x.d.code.localeCompare(y.d.code))
   }
   function peopleView() {
     const p = state.people.find((item) => item.id === state.personId) || state.people[0]
@@ -162,10 +164,10 @@ export function createLabManagement(supabase, currentProfile) {
       ${admin ? `<form id="labPersonForm" class="lab-person-form"><label>이름<input name="name" maxlength="60" required value="${esc(p.name)}" /></label><label>소속<select name="team" required><option value="">소속 선택</option>${[...new Set(['품질관리부','제품분석1팀','제품분석2팀','제품분석3팀','원자재분석팀','미생물시험팀','컴플라이언스팀',...state.people.map((x) => x.team).filter(Boolean)])].map((team) => `<option value="${esc(team)}" ${p.team === team ? 'selected' : ''}>${esc(team)}</option>`).join('')}</select></label><label>역할<input name="job_role" maxlength="100" value="${esc(p.job_role)}" /></label><label>Level<select name="level">${['','1','2','3','4'].map((v) => `<option value="${v}" ${String(p.level ?? '') === v ? 'selected' : ''}>${v || '미정'}</option>`).join('')}</select></label>
       <label>상태<select name="employment">${['재직','휴직','퇴사','전배','입사예정'].map((v) => `<option ${p.employment === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label>입사일<input name="hire_date" type="date" value="${esc(p.hire_date)}" /><small>신규 등록일이 기본값 · 실제 입사일로 수정 가능</small></label>
       <label>입사연월 (기존 자료)<input name="join_month" pattern="[0-9]{4}-[0-9]{2}" placeholder="YYYY-MM" value="${esc(p.join_month)}" /></label>
-      <label>배정 시작일<input name="start_date" type="date" value="${esc(p.start_date)}" /></label><label>배정 종료일<input name="end_date" type="date" value="${esc(p.end_date)}" /></label>
       <label class="lab-check"><input name="daily_allowed" type="checkbox" ${p.daily_allowed ? 'checked' : ''} />일일 참여 허용</label><label class="lab-check"><input name="equipment_allowed" type="checkbox" ${p.equipment_allowed ? 'checked' : ''} />기기 부 참여 허용</label><label class="lab-check"><input name="group_allowed" type="checkbox" ${p.group_allowed ? 'checked' : ''} />조별 참여 허용</label>
+      <label class="lab-check"><input name="recommendation_excluded" type="checkbox" ${p.recommendation_excluded ?? p.job_role.includes('지원업무') ? 'checked' : ''} />일반 이관·로테이션 추천에서 제외</label>
       <label class="lab-wide">메모<textarea name="notes">${esc(p.notes)}</textarea></label><div class="lab-person-buttons"><button class="primary" type="submit">인원 정보 저장</button><button class="danger" type="button" data-lab-delete-person="${p.id}">${p.is_hidden ? '인원 복원' : '인원 삭제'}</button></div></form>` : ''}
-      ${personDetail(p)}${admin && suggestions(p).length ? `<div class="lab-recommendations"><h3>신규·저업무 인원에게 추천 이관</h3><p>업무가 많은 담당자로부터 최대 2건을 제안합니다. 각 건을 확인해 확정하세요.</p>${suggestions(p).map(({ a, d, from }) => `<div class="lab-line"><span>${esc(from.name)} → ${esc(p.name)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}" data-lab-target="${p.id}">이관 검토</button></div>`).join('')}</div>` : ''}` : '<p>등록된 인원이 없습니다.</p>'}</section></div>`
+      ${personDetail(p)}${admin && suggestions(p).length ? `<div class="lab-recommendations"><h3>추천 이관 · ${suggestions(p).length}건</h3><p>참여 허용·Level·소속 조건에 맞는 업무입니다. 담당자의 업무가 더 많은 경우에만 일반 업무를 제안합니다. 각 건을 확인해 확정하세요.</p><div class="lab-recommendation-list">${suggestions(p).map(({ a, d, from }) => `<div class="lab-line"><span>${esc(KINDS[d.kind])} · ${esc(from.name)} → ${esc(p.name)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}" data-lab-target="${p.id}">이관 검토</button></div>`).join('')}</div></div>` : ''}` : '<p>등록된 인원이 없습니다.</p>'}</section></div>`
   }
   function historyView() {
     return `<section class="lab-panel"><h2>${state.year}년 변경이력</h2><p>2027년 초기 배정은 이력에 넣지 않았습니다. 연간 로테이션 및 이후 변경은 원담당자, 새 담당자, 적용일, 사유를 함께 표시합니다.</p><div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>기록 시각</th><th>적용일</th><th>업무</th><th>원담당 → 새담당</th><th>변경 사유</th></tr></thead><tbody>${state.events.map((e) => { const d = dutiesById().get(e.duty_id); return `<tr><td>${esc(new Date(e.changed_at).toLocaleString('ko-KR'))}</td><td>${esc(e.effective_date)}</td><td>${esc(d?.code)} · ${esc(d?.title)}</td><td><b>${esc(name(e.from_person_id))} → ${esc(name(e.to_person_id))}</b></td><td>${esc(e.reason)}</td></tr>` }).join('') || '<tr><td colspan="5">아직 변경이력이 없습니다.</td></tr>'}</tbody></table></div></section>`
@@ -313,11 +315,12 @@ export function createLabManagement(supabase, currentProfile) {
   async function savePerson(event) {
     event.preventDefault()
     const form = event.currentTarget, data = new FormData(form)
-    const payload = Object.fromEntries(['name','team','job_role','employment','join_month','hire_date','start_date','end_date','notes'].map((k) => [k, String(data.get(k) || '').trim()]))
+    const payload = Object.fromEntries(['name','team','job_role','employment','join_month','hire_date','notes'].map((k) => [k, String(data.get(k) || '').trim()]))
     payload.level = data.get('level') ? Number(data.get('level')) : null
     for (const key of ['daily_allowed','equipment_allowed','group_allowed']) payload[key] = data.get(key) === 'on'
+    payload.recommendation_excluded = data.get('recommendation_excluded') === 'on'
     if (payload.hire_date) payload.join_month = payload.hire_date.slice(0, 7)
-    for (const key of ['join_month','hire_date','start_date','end_date']) if (!payload[key]) payload[key] = null
+    for (const key of ['join_month','hire_date']) if (!payload[key]) payload[key] = null
     if (payload.join_month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(payload.join_month)) return alert('입사연월은 YYYY-MM으로 입력해 주세요.')
     const button = form.querySelector('[type="submit"]'); button.disabled = true
     const { error } = await supabase.from('lab_people').update(payload).eq('id', state.personId)
