@@ -76,7 +76,7 @@
 @media print {
   body:has(#labTrack[data-print="duties"]), body:has(#labTrack[data-print="people"]) { background: white; }
   body:has(#labTrack[data-print="duties"]) .topbar, body:has(#labTrack[data-print="people"]) .topbar,
-  #scheduleTrack, #labTrack .lab-shell, #labTrack .lab-dialog { display: none !important; }
+  #scheduleTrack, #labTrack .lab-toolbar, #labTrack .lab-tabs, #labTrack .lab-print-controls, #labTrack .lab-dialog { display: none !important; }
   #labTrack { padding: 0; min-height: 0; background: white; }
   #labTrack[data-print="duties"] #labPrintDuties, #labTrack[data-print="people"] #labPrintPeople { display: block !important; }
   .lab-print-page { break-after: page; page-break-after: always; color: #111827; font-family: Arial, 'Malgun Gothic', sans-serif; }
