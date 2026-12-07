@@ -57,7 +57,9 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
     for (let slot = 1; slot <= d.slots; slot++) entries.push({ duty: d, role: roleOf(d), slot })
     return entries
   })
-  const fixed = (x) => x.duty.fixed_only || (x.duty.kind === 'equipment' && x.role === 'primary')
+  // Changing-room access is not yet in the online personnel master; retain its known assignee.
+  const fixed = (x) => x.duty.fixed_only || ['DY-001','DY-002'].includes(x.duty.code)
+    || (x.duty.kind === 'equipment' && x.role === 'primary')
   if (mode === 'fill') {
     for (const x of slots) {
       const personId = priorFor(x.duty, x.role, x.slot)
