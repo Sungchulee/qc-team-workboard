@@ -51,7 +51,10 @@ function startApp() {
 
   renderLogin()
 
-  supabase.auth.getSession().then(({ data }) => handleSession(data.session))
+  supabase.auth.getSession().then(({ data, error }) => {
+    if (error) return renderLogin('로그인 상태를 확인하지 못했습니다. 새로고침 후 다시 시도해 주세요.')
+    handleSession(data.session)
+  }).catch(() => renderLogin('로그인 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.'))
   supabase.auth.onAuthStateChange((_event, session) => {
     if (session?.user?.id !== state.session?.user?.id) handleSession(session)
   })
@@ -72,7 +75,19 @@ function startApp() {
       .eq('id', session.user.id)
       .single()
 
-    if (error || !profile) {
+    if (error) {
+      app.innerHTML = `
+        <main class="login-page"><section class="login-card">
+          <div class="logo"><span class="logo-mark">Q</span><div><h1>사용자 정보를 불러오지 못했습니다</h1><p>Q-Flow (큐플로우)</p></div></div>
+          <p class="error">인증 후 서버에서 직원 정보를 읽지 못했습니다. 잠시 후 다시 시도해 주세요.${error.code ? ` (오류 코드: ${escapeHtml(error.code)})` : ''}</p>
+          <button class="primary" id="retryProfile" type="button">다시 시도</button>
+          <button class="secondary profile-logout" id="profileLogout" type="button">로그아웃</button>
+        </section></main>`
+      document.querySelector('#retryProfile').onclick = () => handleSession(state.session)
+      document.querySelector('#profileLogout').onclick = () => supabase.auth.signOut()
+      return
+    }
+    if (!profile) {
       await supabase.auth.signOut()
       renderLogin('직원 프로필을 찾지 못했습니다. 관리자에게 계정 등록을 요청해 주세요.')
       return
@@ -133,11 +148,25 @@ function startApp() {
       button.textContent = '로그인 중…'
       const email = document.querySelector('#loginEmail').value.trim()
       const password = document.querySelector('#loginPassword').value
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
-      if (error) {
-        renderLogin('이메일 또는 비밀번호를 확인해 주세요.')
+      try {
+        const { error } = await supabase.auth.signInWithPassword({ email, password })
+        if (error) renderLogin(loginErrorMessage(error))
+      } catch {
+        renderLogin('로그인 서버에 연결하지 못했습니다. Supabase 프로젝트 상태를 확인한 뒤 다시 시도해 주세요.')
       }
     }
+  }
+
+  function loginErrorMessage(error) {
+    const code = error.code || ''
+    const status = error.status
+    if (code === 'invalid_credentials' || /invalid login credentials/i.test(error.message)) {
+      return '이메일 또는 비밀번호를 확인해 주세요.'
+    }
+    if (code === 'email_not_confirmed') return '이메일 확인이 필요합니다. 관리자에게 문의해 주세요.'
+    if (status === 429) return '로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.'
+    if (!status || status >= 500) return `로그인 서버에 연결하지 못했습니다. Supabase 프로젝트 상태를 확인해 주세요.${status ? ` (상태 ${status})` : ''}`
+    return `로그인에 실패했습니다.${code ? ` 오류 코드: ${code}` : ` 상태 ${status}`}`
   }
 
   async function submitSignup(event) {
