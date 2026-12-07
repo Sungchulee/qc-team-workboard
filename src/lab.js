@@ -16,7 +16,7 @@ export function createLabManagement(supabase, currentProfile) {
   const roleOf = (d) => d.kind === 'equipment' ? 'deputy' : d.kind === 'group' ? 'member' : 'primary'
   const assigned = (d, role, slot = 1) => state.assignments.find((a) => a.duty_id === d.id && a.assignment_role === role && a.slot === slot)
   const workload = (id) => state.assignments.filter((a) => a.person_id === id && state.duties.some((d) => d.id === a.duty_id && d.active && d.kind !== 'group' && !(d.kind === 'equipment' && a.assignment_role === 'primary'))).length
-  const isAvailable = (p) => p.employment === '재직'
+  const isAvailable = (p) => p.employment === '재직' && !p.is_hidden
   const isSME = (p) => p.job_role.includes('SME')
   const isCompliance = (p) => p.team.includes('컴플라이언스')
   const isMicro = (p) => p.team.includes('미생물')
@@ -157,6 +157,13 @@ export function createLabManagement(supabase, currentProfile) {
   function peopleView() {
     const p = state.people.find((item) => item.id === state.personId) || state.people[0]
     const all = state.people.filter((x) => state.showHidden || !x.is_hidden)
+    const recommended = admin && p ? suggestions(p) : []
+    const recommendationHelp = !p || !admin ? '' : p.employment !== '재직'
+      ? `현재 상태가 ${esc(p.employment)}입니다. 재직 인원만 추천·배정할 수 있습니다. 위 상태를 재직으로 변경하고 인원 정보를 저장해 주세요.`
+      : p.is_hidden ? '숨김 인원은 추천·배정할 수 없습니다.'
+        : (p.recommendation_excluded ?? p.job_role.includes('지원업무')) ? '이 인원은 일반 이관·로테이션 추천에서 제외되어 있습니다.'
+          : recommended.length ? '참여 허용·Level·소속 조건을 확인한 후보입니다. 이관 검토를 눌러 변경 사유를 입력하고 확정하면 실제 업무가 이동합니다.'
+            : '추천 가능한 업무가 없습니다. 참여 허용, Level, 소속을 확인하거나 전체 배정표에서 직접 배정해 주세요.'
     return `<div class="lab-columns lab-person-layout"><section class="lab-panel"><div class="lab-section-head"><h2>인원마스터</h2>${admin ? '<button class="primary" data-lab-add-person>+ 인원 추가</button>' : ''}</div><p>일일·기기 부·조별 참여 허용과 Level을 관리합니다. 인사 변동 시 배정표에서 이관을 확정하세요.</p>
       <label class="lab-check"><input id="labShowHidden" type="checkbox" ${state.showHidden ? 'checked' : ''} /> 삭제·숨김 인원 표시</label>
       <div class="lab-people-list">${all.map((x) => `<button class="lab-person-choice ${p?.id === x.id ? 'active' : ''}" data-lab-person="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.team)} · ${esc(x.employment)}</span><em>${workload(x.id)}건</em></button>`).join('')}</div></section>
@@ -167,7 +174,7 @@ export function createLabManagement(supabase, currentProfile) {
       <label class="lab-check"><input name="daily_allowed" type="checkbox" ${p.daily_allowed ? 'checked' : ''} />일일 참여 허용</label><label class="lab-check"><input name="equipment_allowed" type="checkbox" ${p.equipment_allowed ? 'checked' : ''} />기기 부 참여 허용</label><label class="lab-check"><input name="group_allowed" type="checkbox" ${p.group_allowed ? 'checked' : ''} />조별 참여 허용</label>
       <label class="lab-check"><input name="recommendation_excluded" type="checkbox" ${p.recommendation_excluded ?? p.job_role.includes('지원업무') ? 'checked' : ''} />일반 이관·로테이션 추천에서 제외</label>
       <label class="lab-wide">메모<textarea name="notes">${esc(p.notes)}</textarea></label><div class="lab-person-buttons"><button class="primary" type="submit">인원 정보 저장</button><button class="danger" type="button" data-lab-delete-person="${p.id}">${p.is_hidden ? '인원 복원' : '인원 삭제'}</button></div></form>` : ''}
-      ${personDetail(p)}${admin && suggestions(p).length ? `<div class="lab-recommendations"><h3>추천 이관 · ${suggestions(p).length}건</h3><p>참여 허용·Level·소속 조건에 맞는 업무입니다. 담당자의 업무가 더 많은 경우에만 일반 업무를 제안합니다. 각 건을 확인해 확정하세요.</p><div class="lab-recommendation-list">${suggestions(p).map(({ a, d, from }) => `<div class="lab-line"><span>${esc(KINDS[d.kind])} · ${esc(from.name)} → ${esc(p.name)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}" data-lab-target="${p.id}">이관 검토</button></div>`).join('')}</div></div>` : ''}` : '<p>등록된 인원이 없습니다.</p>'}</section></div>`
+      ${personDetail(p)}${admin ? `<div class="lab-recommendations"><h3>신규 인원 업무 추천 · ${recommended.length}건</h3><p>${recommendationHelp}</p>${recommended.length ? `<div class="lab-recommendation-list">${recommended.map(({ a, d, from }) => `<div class="lab-line"><span>${esc(KINDS[d.kind])} · ${esc(from.name)} → ${esc(p.name)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}" data-lab-target="${p.id}">이관 검토</button></div>`).join('')}</div>` : ''}</div>` : ''}` : '<p>등록된 인원이 없습니다.</p>'}</section></div>`
   }
   function historyView() {
     return `<section class="lab-panel"><h2>${state.year}년 변경이력</h2><p>2027년 초기 배정은 이력에 넣지 않았습니다. 연간 로테이션 및 이후 변경은 원담당자, 새 담당자, 적용일, 사유를 함께 표시합니다.</p><div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>기록 시각</th><th>적용일</th><th>업무</th><th>원담당 → 새담당</th><th>변경 사유</th></tr></thead><tbody>${state.events.map((e) => { const d = dutiesById().get(e.duty_id); return `<tr><td>${esc(new Date(e.changed_at).toLocaleString('ko-KR'))}</td><td>${esc(e.effective_date)}</td><td>${esc(d?.code)} · ${esc(d?.title)}</td><td><b>${esc(name(e.from_person_id))} → ${esc(name(e.to_person_id))}</b></td><td>${esc(e.reason)}</td></tr>` }).join('') || '<tr><td colspan="5">아직 변경이력이 없습니다.</td></tr>'}</tbody></table></div></section>`
@@ -331,7 +338,7 @@ export function createLabManagement(supabase, currentProfile) {
   async function addPerson() {
     const personName = prompt('추가할 인원의 이름을 입력해 주세요.')?.trim()
     if (!personName) return
-    const { data, error } = await supabase.from('lab_people').insert({ name: personName, employment: '입사예정', job_role: '시험자', hire_date: today(), join_month: today().slice(0, 7) }).select('id').single()
+    const { data, error } = await supabase.from('lab_people').insert({ name: personName, employment: '재직', job_role: '시험자', hire_date: today(), join_month: today().slice(0, 7) }).select('id').single()
     if (error) return alert(`인원을 추가하지 못했습니다: ${error.message}`)
     state.personId = data.id
     await load()
