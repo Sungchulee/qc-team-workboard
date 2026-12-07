@@ -69,7 +69,9 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   } else {
     for (const x of slots.filter(fixed)) {
       const id = priorFor(x.duty, x.role, x.slot)
-      place(x.duty, x.role, x.slot, id && eligible(byId.get(id), x.duty, x.role) ? id : null)
+      const p = byId.get(id)
+      const keepExistingPrimary = x.duty.kind === 'equipment' && x.role === 'primary' && available(p)
+      place(x.duty, x.role, x.slot, id && (keepExistingPrimary || eligible(p, x.duty, x.role)) ? id : null)
     }
   }
   const flexible = slots.filter((x) => mode === 'fill' ? !priorFor(x.duty, x.role, x.slot) && !fixed(x) : !fixed(x))

@@ -65,6 +65,20 @@ begin
   select p_to_year,code,kind,category,area,title,frequency,detail,slots,min_level,allowed_teams,fixed_only,active
   from public.lab_duties where year = p_from_year;
 
+  -- Preserve already designated primary equipment owners, including legacy non-SME roles.
+  -- This never selects a different primary owner automatically.
+  insert into public.lab_assignments(duty_id,slot,assignment_role,person_id)
+  select nd.id, oa.slot, oa.assignment_role, oa.person_id
+  from public.lab_duties od
+  join public.lab_duties nd on nd.year = p_to_year and nd.code = od.code and nd.active
+  join public.lab_assignments oa on oa.duty_id = od.id and oa.assignment_role = 'primary'
+  join public.lab_people p on p.id = oa.person_id
+  where od.year = p_from_year and od.kind = 'equipment' and position('SME' in p.job_role) = 0
+    and p.employment = '재직' and not p.is_hidden
+    and (p.start_date is null or p.start_date <= make_date(p_to_year,1,1))
+    and (p.end_date is null or p.end_date >= make_date(p_to_year,1,1))
+  on conflict (duty_id,assignment_role,slot) do nothing;
+
   for item in select * from jsonb_to_recordset(p_items) as x(code text, role text, slot integer, person_id uuid) loop
     select * into d from public.lab_duties where year = p_to_year and code = item.code and active;
     if not found or item.person_id is null then raise exception '업무 또는 담당자가 잘못되었습니다'; end if;
