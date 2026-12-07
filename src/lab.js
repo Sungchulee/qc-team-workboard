@@ -319,7 +319,11 @@ export function createLabManagement(supabase, currentProfile) {
     root.querySelectorAll('[data-lab-edit-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labEditDuty)) })
     root.querySelector('#labDutyForm')?.addEventListener('submit', saveDuty)
     root.querySelector('[data-lab-duty-cancel]')?.addEventListener('click', () => root.querySelector('#labDutyDialog').close())
-    root.querySelectorAll('[data-lab-print]').forEach((b) => { b.onclick = () => { root.dataset.print = b.dataset.labPrint; window.print(); root.dataset.print = '' } })
+    root.querySelectorAll('[data-lab-print]').forEach((b) => { b.onclick = () => {
+      root.dataset.print = b.dataset.labPrint
+      window.addEventListener('afterprint', () => { root.dataset.print = '' }, { once: true })
+      window.print()
+    } })
   }
 
   return { show: async () => { if (!state.loaded) await load(); else render() } }
