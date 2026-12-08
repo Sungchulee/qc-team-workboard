@@ -18,8 +18,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const meetsLevel = (p, d, role) => (d.kind === 'equipment' && role === 'primary')
     || (d.kind === 'pipette' && d.category !== '일반QC')
     || ((d.kind !== 'pipette' || d.category !== '일반QC' || (Number(p.level) || 0) >= 3)
-      && ((d.kind === 'daily' && (Number(p.level) || 0) >= 1)
-        || (d.kind !== 'daily' && (d.min_level == null || (Number(p.level) || 0) >= Number(d.min_level)))))
+      && (d.min_level == null || (Number(p.level) || 0) >= Number(d.min_level)))
   const teamAllowed = (p, d, role) => {
     if (!d.allowed_teams || (d.kind === 'equipment' && role === 'primary' && !microDuty(d))) return true
     return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
