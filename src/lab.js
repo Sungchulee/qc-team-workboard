@@ -27,7 +27,7 @@ const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 export function createLabManagement(supabase, currentProfile) {
-  const state = { people: [], duties: [], assignments: [], events: [], years: [], roomSmes: [], roomSmesReady: true, year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personSearch: '', showInactiveDuties: false, showArchivedHistory: false, personId: '', personFilter: '시험자', selectedPersonIds: new Set(), loaded: false, error: '', showHidden: false, proposal: null }
+  const state = { people: [], duties: [], assignments: [], events: [], years: [], roomSmes: [], roomSmesReady: true, year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personSearch: '', showInactiveDuties: false, showArchivedHistory: false, personId: '', personFilter: '시험자', selectedPersonIds: new Set(), loaded: false, error: '', notice: '', showHidden: false, proposal: null }
   const root = document.querySelector('#labTrack')
   const admin = currentProfile.role === 'admin'
   const guest = currentProfile.role === 'guest'
@@ -159,7 +159,7 @@ export function createLabManagement(supabase, currentProfile) {
     if (state.error) {
       root.innerHTML = `<section class="lab-panel"><h1>시험실관리</h1><p class="error">${state.error}</p><button class="primary" data-lab-refresh>다시 시도</button></section>`
     } else {
-      root.innerHTML = `<section class="lab-shell">${controls()}${state.tab === 'overview' ? overview()
+      root.innerHTML = `<section class="lab-shell">${controls()}${state.notice ? `<p class="lab-save-notice" role="status">${esc(state.notice)}</p>` : ''}${state.tab === 'overview' ? overview()
         : state.tab === 'duties' ? dutiesView() : state.tab === 'people' ? peopleView()
           : state.tab === 'history' ? historyView() : printView()}</section>${admin ? assignmentDialog() + dutyDialog() + proposalDialog() : ''}`
     }
@@ -421,9 +421,9 @@ export function createLabManagement(supabase, currentProfile) {
     return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A3 세로 최대 5장(실별 SME 표 포함)에 인쇄합니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 A3 가로 인쇄합니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄 (1장)</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
   }
   function assignmentDialog() {
-    return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form"><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />
+    return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form" novalidate><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />
       <label>새 담당자<select name="person_id"></select></label><label>적용일<input name="effective_date" type="date" required value="${state.year}-01-01" /></label><label>변경 사유<input name="reason" maxlength="300" required minlength="2" placeholder="예: 휴직에 따른 인수인계" /></label>
-      <p class="lab-muted">확정 시 기존 담당자 → 새 담당자 이력이 남습니다. 업무 교육·자격은 별도로 확인해 주세요.</p><div class="modal-actions"><button type="button" class="secondary" data-lab-cancel>취소</button><button class="primary" type="submit">변경 확정</button></div></form></dialog>`
+      <p class="lab-muted">새 담당자를 확인하고 변경 사유(2자 이상)를 입력한 뒤 변경 확정을 눌러 주세요. 확정 시 담당 변경 이력이 남습니다.</p><p id="labAssignError" class="error" role="alert" hidden></p><div class="modal-actions"><button type="button" class="secondary" data-lab-cancel>취소</button><button class="primary" type="submit">변경 확정</button></div></form></dialog>`
   }
   function dutyDialog() {
     return `<dialog id="labDutyDialog" class="lab-dialog"><form id="labDutyForm" class="form"><h2 id="labDutyHeading">부업무 등록</h2>
@@ -612,6 +612,8 @@ export function createLabManagement(supabase, currentProfile) {
     const slot = Number(button.dataset.labSlot || 1), role = button.dataset.labRole || roleOf(d)
     const a = assigned(d, role, slot)
     const dialog = root.querySelector('#labAssignDialog'), form = dialog.querySelector('form')
+    form.elements.reason.value = ''
+    dialog.querySelector('#labAssignError').hidden = true
     form.elements.duty_id.value = d.id; form.elements.slot.value = slot; form.elements.role.value = role
     dialog.querySelector('#labAssignTitle').textContent = `${d.code} · ${d.title} (${role === 'deputy' ? '부' : role === 'primary' && d.kind === 'equipment' ? '정' : slot + '번'})`
     const target = button.dataset.labTarget || a?.person_id || ''
@@ -627,16 +629,33 @@ export function createLabManagement(supabase, currentProfile) {
   async function saveAssignment(event) {
     event.preventDefault()
     const form = event.currentTarget, data = new FormData(form)
-    if (form.elements.person_id.value === '__select__') return alert('자격 조건에 맞는 담당자를 선택해 주세요.')
+    const errorField = root.querySelector('#labAssignError')
+    const fail = (message, field) => { errorField.textContent = message; errorField.hidden = false; field?.focus() }
+    const personId = form.elements.person_id.value
+    const reason = String(data.get('reason') || '').trim()
+    const effectiveDate = String(data.get('effective_date') || '')
+    if (personId === '__select__') return fail('자격 조건에 맞는 새 담당자를 선택해 주세요.', form.elements.person_id)
+    const duty = dutiesById().get(data.get('duty_id'))
+    if (!duty) return fail('업무 정보를 다시 불러온 뒤 이관해 주세요.')
+    if (assigned(duty, data.get('role'), Number(data.get('slot')))?.person_id === personId) return fail('현재 담당자와 같습니다. 변경할 담당자를 선택해 주세요.', form.elements.person_id)
+    if (reason.length < 2) return fail('변경 사유를 2자 이상 입력한 뒤 변경 확정을 눌러 주세요.', form.elements.reason)
+    if (!effectiveDate || Number(effectiveDate.slice(0, 4)) !== state.year) return fail('적용일은 해당 운영 연도로 지정해 주세요.', form.elements.effective_date)
+    errorField.hidden = true
     const button = form.querySelector('[type="submit"]'); button.disabled = true
     const { error } = await supabase.rpc('lab_set_assignment', {
       p_duty_id: data.get('duty_id'), p_slot: Number(data.get('slot')), p_role: data.get('role'),
-      p_person_id: data.get('person_id') || null, p_reason: data.get('reason').trim(), p_effective_date: data.get('effective_date')
+      p_person_id: personId || null, p_reason: reason, p_effective_date: effectiveDate
     })
     button.disabled = false
-    if (error) { alert(`배정을 저장하지 못했습니다: ${error.message}`); return }
+    if (error) return fail(`배정을 저장하지 못했습니다: ${error.message}`)
     root.querySelector('#labAssignDialog').close()
+    state.notice = `${duty.title}: ${personId ? name(personId) : '미배정'}으로 담당 변경을 저장했습니다.`
     await load()
+    if ((assigned(duty, data.get('role'), Number(data.get('slot')))?.person_id || '') !== personId) {
+      state.notice = ''
+      render()
+      alert('저장 요청은 완료됐지만 배정표에 변경이 반영되지 않았습니다. 관리자에게 이 업무의 배정 이력을 확인해 달라고 요청해 주세요.')
+    }
   }
   async function savePerson(event) {
     event.preventDefault()
