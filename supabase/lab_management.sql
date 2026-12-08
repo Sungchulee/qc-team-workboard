@@ -22,7 +22,8 @@ create table if not exists public.lab_people (
 create table if not exists public.lab_years (
   year integer primary key check (year >= 2027),
   is_published boolean not null default false,
-  published_at timestamptz
+  published_at timestamptz,
+  history_reset_at timestamptz
 );
 insert into public.lab_years(year) values (2027) on conflict (year) do nothing;
 

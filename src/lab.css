@@ -122,14 +122,14 @@
   .lab-print-page th:nth-child(1) { width: 9%; } .lab-print-page th:nth-child(2) { width: 17%; }
   .lab-print-page th:nth-child(3) { width: 35%; } .lab-print-page th:nth-child(4) { width: 26%; }
   .lab-print-page footer { font-size: 7pt; margin-top: 2mm; }
-  .lab-print-people { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; }
-  .lab-print-person { border: .3mm solid #cbd5e1; padding: 2mm; break-inside: avoid; min-height: 115mm; }
-  .lab-print-person h3 { margin: 0 0 2mm; font-size: 10pt; }
-  .lab-print-person h3 small { display: block; color: #475569; font-size: 7pt; font-weight: normal; }
-  .lab-print-person ul { margin: 0; padding-left: 4mm; font-size: 7pt; line-height: 1.3; }
-  .lab-print-person li { margin-bottom: .5mm; }
+  .lab-print-people { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2mm; }
+  .lab-print-person { border: .3mm solid #cbd5e1; padding: 1.5mm; break-inside: avoid; min-height: 75mm; overflow-wrap: anywhere; }
+  .lab-print-person h3 { margin: 0 0 1.5mm; font-size: 11pt; }
+  .lab-print-person h3 small { display: block; color: #475569; font-size: 8.5pt; font-weight: normal; }
+  .lab-print-person ul { margin: 0; padding-left: 3.5mm; font-size: 9pt; line-height: 1.22; }
+  .lab-print-person li { margin-bottom: .4mm; }
   .lab-print-person li b { color: #334155; }
-  .lab-print-person li small { color: #64748b; }
+  .lab-print-person li small { color: #475569; font-size: 8.5pt; }
   .lab-person-print-page .lab-person-detail { border: .3mm solid #cbd5e1; padding: 2mm; break-inside: avoid; }
   .lab-person-print-page .lab-person-detail h3 { margin: 0; font-size: 10pt; }
   .lab-person-print-page .lab-person-detail h3 small { font-size: 7pt; }
