@@ -49,7 +49,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
       if (d.category !== '일반QC') return micro(p)
       return p.equipment_allowed && (p.level || 0) >= 3 && !compliance(p) && !micro(p) && !isSME(p) && pipetteCount(p.id) < 2
     }
-    return !compliance(p)
+    return !compliance(p) || (d.kind === 'fixed' && d.fixed_only
+      && d.allowed_teams.split(',').map((team) => team.trim()).includes(p.team))
   }
   const place = (d, role, slot, personId) => {
     if (personId) current.push({ duty_id: d.id, code: d.code, assignment_role: role, slot, person_id: personId })

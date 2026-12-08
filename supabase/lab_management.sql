@@ -207,8 +207,9 @@ begin
       elsif p.team not like '%미생물%' then
         raise exception '미생물 피펫은 해당 팀에서 지정해 주세요';
       end if;
-    elsif d.kind = 'fixed' and p.team like '%컴플라이언스%' then
-      raise exception '컴플라이언스팀은 3층 청소 외 부업무를 배정하지 않습니다';
+    elsif d.kind = 'fixed' and p.team like '%컴플라이언스%'
+      and not (d.fixed_only and p.team = any(string_to_array(replace(d.allowed_teams,' ',''),','))) then
+      raise exception '컴플라이언스팀 고정업무는 대상 소속에 명시된 경우만 배정할 수 있습니다';
     end if;
   end if;
   if p_person_id is null then

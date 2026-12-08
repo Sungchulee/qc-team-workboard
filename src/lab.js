@@ -50,7 +50,8 @@ export function createLabManagement(supabase, currentProfile) {
       return p.equipment_allowed && p.level >= 3 && !isCompliance(p) && !isMicro(p) && !isSME(p)
         && state.assignments.filter((a) => a.person_id === p.id && a.duty_id !== d.id && state.duties.some((x) => x.id === a.duty_id && x.kind === 'pipette' && x.category === '일반QC')).length < 2
     }
-    return !isCompliance(p)
+    return !isCompliance(p) || (d.kind === 'fixed' && d.fixed_only
+      && d.allowed_teams.split(',').map((team) => team.trim()).includes(p.team))
   }
   const candidates = (d, role, slot) => state.people.filter((p) => isEligible(p, d, role, slot)).sort((a, b) => {
     if (d.kind === 'pipette' && a.join_month !== b.join_month) return String(b.join_month || '').localeCompare(String(a.join_month || ''))
