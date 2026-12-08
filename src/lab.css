@@ -49,6 +49,8 @@
 .lab-disabled { opacity: .5; }
 .lab-person-layout { grid-template-columns: minmax(250px, .8fr) minmax(0, 1.7fr); }
 .lab-person-filters, .lab-bulk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 10px 0; }
+.lab-person-filters label { display: flex; align-items: center; gap: 7px; font-size: 13px; color: #475569; }
+.lab-person-filters select { border: 1px solid #cbd5e1; border-radius: 8px; background: white; padding: 8px; }
 .lab-person-filters button { padding: 7px 9px; font-size: 12px; }
 .lab-person-filters button.active { border-color: #3b82f6; background: #eff6ff; color: #174ca3; }
 .lab-bulk-actions { justify-content: space-between; padding: 8px 0; border-top: 1px solid #e2e8f0; }
