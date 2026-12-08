@@ -191,16 +191,6 @@ begin
       elsif not d.fixed_only and (not p.daily_allowed or position('SME' in p.job_role) > 0 or p.job_role like '%팀장%') then
         raise exception '일일 참여 허용 여부를 확인해 주세요';
       end if;
-      if d.category = '청소/정리' and exists (
-        select 1 from public.lab_assignments a join public.lab_duties x on x.id = a.duty_id
-        where a.person_id = p.id and x.year = d.year and x.kind = 'daily'
-          and x.active and x.category = '기기점검' and x.id <> d.id
-      ) then raise exception '아침 기기점검과 청소는 함께 배정할 수 없습니다'; end if;
-      if d.category = '기기점검' and exists (
-        select 1 from public.lab_assignments a join public.lab_duties x on x.id = a.duty_id
-        where a.person_id = p.id and x.year = d.year and x.kind = 'daily'
-          and x.active and x.category = '청소/정리' and x.id <> d.id
-      ) then raise exception '아침 청소와 기기점검은 함께 배정할 수 없습니다'; end if;
     elsif d.kind = 'group' then
       if not p.group_allowed or p.team like '%미생물%' or p.team like '%컴플라이언스%'
         or position('SME' in p.job_role) > 0 or p.job_role like '%팀장%' then
