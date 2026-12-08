@@ -30,6 +30,8 @@ export function createLabManagement(supabase, currentProfile) {
   const state = { people: [], duties: [], assignments: [], events: [], years: [], roomSmes: [], roomSmesReady: true, year: 2027, published: false, tab: 'overview', kind: 'all', search: '', showInactiveDuties: false, showArchivedHistory: false, personId: '', personFilter: '시험자', selectedPersonIds: new Set(), loaded: false, error: '', showHidden: false, proposal: null }
   const root = document.querySelector('#labTrack')
   const admin = currentProfile.role === 'admin'
+  const guest = currentProfile.role === 'guest'
+  const readableTable = (table) => guest ? `qflow_public_${table}` : table
   const peopleById = () => new Map(state.people.map((p) => [p.id, p]))
   const dutiesById = () => new Map(state.duties.map((d) => [d.id, d]))
   const name = (id) => peopleById().get(id)?.name || '미배정'
@@ -103,7 +105,7 @@ export function createLabManagement(supabase, currentProfile) {
   const readAll = async (table, configure) => {
     const rows = []
     for (let offset = 0; ; offset += 1000) {
-      let query = supabase.from(table).select('*').range(offset, offset + 999)
+      let query = supabase.from(readableTable(table)).select('*').range(offset, offset + 999)
       if (configure) query = configure(query)
       const { data, error } = await query
       if (error) throw error
@@ -116,14 +118,14 @@ export function createLabManagement(supabase, currentProfile) {
     root.innerHTML = '<div class="loading">시험실관리 자료를 불러오는 중입니다…</div>'
     try {
       const [people, duties, assignments, events, years, roomSmesResult, roomSmeSummaryReady] = await Promise.all([
-        readAll('lab_people', (q) => q.order('source_code')),
+        readAll('lab_people', (q) => q.order(guest ? 'name' : 'source_code')),
         readAll('lab_duties', (q) => q.eq('year', state.year).order('code')),
         readAll('lab_assignments', (q) => q.order('id')),
         readAll('lab_assignment_events', (q) => q.order('id')),
         readAll('lab_years', (q) => q.order('year')),
         readAll('lab_room_smes', (q) => q.eq('year', state.year).order('room_key'))
           .then((data) => ({ data, ready: true }), () => ({ data: [], ready: false })),
-        supabase.from('lab_room_smes').select('responsibilities').limit(1)
+        supabase.from(readableTable('lab_room_smes')).select('responsibilities').limit(1)
           .then(({ error }) => !error, () => false),
       ])
       state.people = people
@@ -231,8 +233,8 @@ export function createLabManagement(supabase, currentProfile) {
     const gap = state.duties.filter((d) => d.active && d.kind !== 'group' && Array.from({ length: d.slots }, (_, i) => !assigned(d, roleOf(d), i + 1)).some(Boolean)).slice(0, 12)
     const advice = workloadAdvice()
     return `<div class="lab-metrics"><div class="lab-stat"><small>등록 인원</small><strong>${state.people.length}</strong><span>업무 보유 ${assignedPeople}명</span></div><div class="lab-stat"><small>미배정 자리</small><strong>${gapCount()}</strong><span>초안 확인 필요</span></div><div class="lab-stat"><small>자격·재직 확인</small><strong>${issues().length}</strong><span>재배정 검토</span></div></div>
-      <div class="lab-kind-grid">${counts}</div>${roomSmeSection()}<section class="lab-panel"><h2>시험자 업무량 배정 권고</h2><p>재직 시험자만 비교합니다. 일반 이관·로테이션 추천 제외 인원은 빼고, 일반 QC와 미생물 시험자를 따로 비교합니다. 같은 구분의 가중치 중위값보다 25% 이상이면서 2점 이상 높은 경우 표시합니다.</p>${advice.length ? advice.map(({ from, score, median, move }) => `<div class="lab-line"><span><b>${esc(from.name)} · ${scoreText(score)}점</b> (시험자 중위값 ${scoreText(median)}점)${move ? `<br>${esc(move.d.area || '구역 미지정')} · ${esc(move.d.title)} (${scoreText(move.weight)}점) → ${esc(move.to.name)} · ${scoreText(personMetrics(move.to.id).score)}점 <small>이관 후 ${esc(from.name)} ${scoreText(score - move.weight)}점 / ${esc(move.to.name)} ${scoreText(personMetrics(move.to.id).score + move.weight)}점</small>` : '<br>현재 조건에 맞는 이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.a.slot}" data-lab-role="${move.a.assignment_role}" data-lab-target="${move.to.id}">이관 검토</button>` : ''}</div>`).join('') : '<p>현재 기준에서 업무량 권고 대상 시험자가 없습니다.</p>'}<p class="lab-muted">권고는 자동 배정이 아닙니다. 관리자 확인 후 이관을 확정해 주세요.</p></section>${admin ? `<div class="lab-panel lab-annual-actions"><div><h2>연간 배정 도구</h2><p>추천안을 먼저 확인하고 관리자 확정 후 저장합니다. 기기 부 담당은 전년과 다른 장비를 우선 배정합니다.</p></div><div><button class="secondary" data-lab-propose="fill">${state.year} 빈자리 자동 채우기</button>${!state.years.some((y) => y.year === state.year + 1) ? `<button class="primary" data-lab-propose="rotate">${state.year + 1} 전체 로테이션 미리보기</button>` : ''}</div></div>` : ''}<div class="lab-columns"><div class="lab-panel"><h2>검토할 빈자리</h2><p>엑셀 초안의 추천은 확정 배정이 아닙니다. 필요 인원과 적격성을 확인해 주세요.</p>${gap.length ? gap.map((d) => `<div class="lab-line"><span>${esc(d.code)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${Array.from({ length: d.slots }, (_, i) => i + 1).find((i) => !assigned(d, roleOf(d), i))}">배정</button></div>`).join('') : '<p>빈자리가 없습니다.</p>'}</div>
-      <div class="lab-panel"><h2>인원 변동 확인</h2><p>배정이 아직 남은 삭제·휴직 인원과 소속·자격 불일치를 표시합니다. 해당 업무를 이관하면 목록에서 사라집니다.</p>${issues().slice(0, 12).map((a) => { const d = dutiesById().get(a.duty_id); return `<div class="lab-line"><span>${esc(name(a.person_id))} · ${esc(d.code)} ${esc(d.title)}<small> · ${esc(issueReason(a))}</small></span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button></div>` }).join('') || '<p>확인이 필요한 담당자가 없습니다.</p>'}</div></div>`
+      <div class="lab-kind-grid">${counts}</div>${roomSmeSection()}<section class="lab-panel"><h2>시험자 업무량 배정 권고</h2><p>재직 시험자만 비교합니다. 일반 이관·로테이션 추천 제외 인원은 빼고, 일반 QC와 미생물 시험자를 따로 비교합니다. 같은 구분의 가중치 중위값보다 25% 이상이면서 2점 이상 높은 경우 표시합니다.</p>${advice.length ? advice.map(({ from, score, median, move }) => `<div class="lab-line"><span><b>${esc(from.name)} · ${scoreText(score)}점</b> (시험자 중위값 ${scoreText(median)}점)${move ? `<br>${esc(move.d.area || '구역 미지정')} · ${esc(move.d.title)} (${scoreText(move.weight)}점) → ${esc(move.to.name)} · ${scoreText(personMetrics(move.to.id).score)}점 <small>이관 후 ${esc(from.name)} ${scoreText(score - move.weight)}점 / ${esc(move.to.name)} ${scoreText(personMetrics(move.to.id).score + move.weight)}점</small>` : '<br>현재 조건에 맞는 이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.a.slot}" data-lab-role="${move.a.assignment_role}" data-lab-target="${move.to.id}">이관 검토</button>` : ''}</div>`).join('') : '<p>현재 기준에서 업무량 권고 대상 시험자가 없습니다.</p>'}<p class="lab-muted">권고는 자동 배정이 아닙니다. 관리자 확인 후 이관을 확정해 주세요.</p></section>${admin ? `<div class="lab-panel lab-annual-actions"><div><h2>연간 배정 도구</h2><p>추천안을 먼저 확인하고 관리자 확정 후 저장합니다. 기기 부 담당은 전년과 다른 장비를 우선 배정합니다.</p></div><div><button class="secondary" data-lab-propose="fill">${state.year} 빈자리 자동 채우기</button>${!state.years.some((y) => y.year === state.year + 1) ? `<button class="primary" data-lab-propose="rotate">${state.year + 1} 전체 로테이션 미리보기</button>` : ''}</div></div>` : ''}<div class="lab-columns"><div class="lab-panel"><h2>검토할 빈자리</h2><p>엑셀 초안의 추천은 확정 배정이 아닙니다. 필요 인원과 적격성을 확인해 주세요.</p>${gap.length ? gap.map((d) => `<div class="lab-line"><span>${esc(d.code)} · ${esc(d.title)}</span>${admin ? `<button class="secondary" data-lab-open="${d.id}" data-lab-slot="${Array.from({ length: d.slots }, (_, i) => i + 1).find((i) => !assigned(d, roleOf(d), i))}">배정</button>` : ''}</div>`).join('') : '<p>빈자리가 없습니다.</p>'}</div>
+      <div class="lab-panel"><h2>인원 변동 확인</h2><p>배정이 아직 남은 삭제·휴직 인원과 소속·자격 불일치를 표시합니다. 해당 업무를 이관하면 목록에서 사라집니다.</p>${issues().slice(0, 12).map((a) => { const d = dutiesById().get(a.duty_id); return `<div class="lab-line"><span>${esc(name(a.person_id))} · ${esc(d.code)} ${esc(d.title)}<small> · ${esc(issueReason(a))}</small></span>${admin ? `<button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</div>` }).join('') || '<p>확인이 필요한 담당자가 없습니다.</p>'}</div></div>`
   }
   function dutyRow(d) {
     const role = roleOf(d)

@@ -25,6 +25,7 @@ function startApp() {
   const state = {
     session: null,
     profile: null,
+    guest: false,
     profiles: [],
     selectedProfileIds: null,
     adminProfiles: [],
@@ -51,12 +52,12 @@ function startApp() {
   const statusName = { plan: '예정', working: '진행 중', review: '검토 대기', delay: '지연·이슈', done: '완료' }
   const priorityName = { low: '낮음', normal: '보통', high: '긴급' }
 
-  renderLogin()
+  app.innerHTML = '<div class="loading">Q-Flow를 불러오는 중입니다…</div>'
 
   supabase.auth.getSession().then(({ data, error }) => {
-    if (error) return renderLogin('로그인 상태를 확인하지 못했습니다. 새로고침 후 다시 시도해 주세요.')
+    if (error) return showGuestWorkspace()
     handleSession(data.session)
-  }).catch(() => renderLogin('로그인 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.'))
+  }).catch(showGuestWorkspace)
   supabase.auth.onAuthStateChange((_event, session) => {
     if (session?.user?.id !== state.session?.user?.id) handleSession(session)
   })
@@ -65,8 +66,7 @@ function startApp() {
     if (session?.user?.id !== state.session?.user?.id) state.selectedProfileIds = null
     state.session = session
     if (!session) {
-      state.profile = null
-      renderLogin()
+      showGuestWorkspace()
       return
     }
 
@@ -101,9 +101,23 @@ function startApp() {
     }
 
     state.profile = profile
+    state.guest = false
     renderWorkspace()
     await loadData()
   }
+
+  async function showGuestWorkspace() {
+    state.personTaskRequestId++
+    state.session = null
+    state.guest = true
+    state.profile = { id: 'guest', display_name: '방문자', role: 'guest' }
+    state.selectedProfileIds = null
+    state.view = 'team'
+    renderWorkspace()
+    await loadData()
+  }
+
+  const readable = (table) => supabase.from(state.guest ? `qflow_public_${table}` : table)
 
   function renderLogin(message = '', mode = 'login') {
     const signup = mode === 'signup'
@@ -132,11 +146,13 @@ function startApp() {
               <button class="primary" type="submit">로그인</button>
             `}
           </form>
-          <p class="login-note">${signup ? '회사 이메일로 가입하면 즉시 이용할 수 있습니다.' : '등록된 직원 계정만 이용할 수 있습니다.'} 공식 시험기록과 결과는 LIMS 및 관련 기록서에서 관리합니다.</p>
+          <p class="login-note">${signup ? '회사 이메일로 가입하면 즉시 이용할 수 있습니다.' : '로그인하면 업무를 등록·수정할 수 있습니다.'} 공식 시험기록과 결과는 LIMS 및 관련 기록서에서 관리합니다.</p>
+          <button type="button" class="secondary guest-entry" id="viewAsGuest">로그인 없이 보기</button>
         </section>
       </main>`
 
     document.querySelector('#showLogin').onclick = () => renderLogin('', 'login')
+    document.querySelector('#viewAsGuest').onclick = showGuestWorkspace
     document.querySelector('#showSignup').onclick = () => renderLogin('', 'signup')
     if (signup) {
       document.querySelector('#signupForm').onsubmit = submitSignup
@@ -208,12 +224,12 @@ function startApp() {
       <header class="topbar">
         <div class="brand"><span class="brand-mark">Q</span><span>Q-Flow (큐플로우)</span><span class="brand-sub">제품분석1팀 · Schedule</span></div>
         <nav class="track-nav" aria-label="Q-Flow 기능 선택"><button type="button" id="scheduleTrackButton" class="active">주간업무</button><button type="button" id="labTrackButton">시험실관리</button></nav>
-        <div class="account"><span class="account-name">${escapeHtml(state.profile.display_name)} <small>${escapeHtml(state.profile.email)}</small></span><span class="role-badge">${admin ? '관리자' : '사용자'}</span>${admin ? '<button id="manageUsers" class="secondary">사용자 관리</button>' : ''}<button id="logout" class="secondary">로그아웃</button></div>
+        <div class="account"><span class="account-name">${escapeHtml(state.profile.display_name)} ${state.guest ? '' : `<small>${escapeHtml(state.profile.email)}</small>`}</span><span class="role-badge">${state.guest ? '읽기 전용' : admin ? '관리자' : '사용자'}</span>${admin ? '<button id="manageUsers" class="secondary">사용자 관리</button>' : ''}${state.guest ? '<button id="guestLogin" class="secondary">로그인</button>' : '<button id="logout" class="secondary">로그아웃</button>'}</div>
       </header>
       <div id="scheduleTrack"><main>
         <section class="heading">
-          <div><h1>팀 주간 시험업무</h1><p>업무 카드를 드래그해 날짜와 담당자를 변경할 수 있습니다.</p></div>
-          <div class="heading-actions"><button id="refresh" class="secondary">새로고침</button><button id="newTask" class="primary">+ 업무 등록</button></div>
+          <div><h1>팀 주간 시험업무</h1><p>${state.guest ? '로그인 없이 열람 중 · 등록·수정은 로그인 후 가능합니다.' : '업무 카드를 드래그해 날짜와 담당자를 변경할 수 있습니다.'}</p></div>
+          <div class="heading-actions"><button id="refresh" class="secondary">새로고침</button>${state.guest ? '' : '<button id="newTask" class="primary">+ 업무 등록</button>'}</div>
         </section>
         <section class="summary">
           <div class="summary-card"><span id="totalLabel">이번 주 전체</span><strong id="totalCount">0</strong><em>건</em></div>
@@ -230,11 +246,11 @@ function startApp() {
             <button class="primary" id="dayView">선택일 보기</button><button class="secondary hidden" id="weekView">주간 보기</button>
           </div>
           <div class="tool-group">
-            <div class="segmented"><button class="active" data-view="team">팀 전체</button><button data-view="mine">내 업무</button></div>
+            <div class="segmented"><button class="active" data-view="team">팀 전체</button>${state.guest ? '' : '<button data-view="mine">내 업무</button>'}</div>
             <details class="person-filter" id="personFilterMenu">
               <summary id="personFilterLabel">담당자 선택</summary>
               <div class="person-filter-panel">
-                <div class="person-filter-actions"><button type="button" id="personFilterAll">전체 선택</button><button type="button" id="personFilterMine">나만 선택</button></div>
+                <div class="person-filter-actions"><button type="button" id="personFilterAll">전체 선택</button>${state.guest ? '' : '<button type="button" id="personFilterMine">나만 선택</button>'}</div>
                 <div id="personFilterOptions" class="person-filter-options"></div>
               </div>
             </details>
@@ -303,9 +319,10 @@ function startApp() {
   }
 
   function bindWorkspaceEvents() {
-    document.querySelector('#logout').onclick = () => supabase.auth.signOut()
+    if (state.guest) document.querySelector('#guestLogin').onclick = () => renderLogin()
+    else document.querySelector('#logout').onclick = () => supabase.auth.signOut()
     document.querySelector('#refresh').onclick = loadData
-    document.querySelector('#newTask').onclick = () => openNew()
+    if (!state.guest) document.querySelector('#newTask').onclick = () => openNew()
     document.querySelector('#closeDialog').onclick = () => closeDialog()
     document.querySelector('#cancelDialog').onclick = () => closeDialog()
     document.querySelector('#taskForm').onsubmit = saveTask
@@ -368,13 +385,18 @@ function startApp() {
   }
 
   async function loadData() {
-    const { data: profiles, error } = await supabase
-      .from('profiles')
+    const profileId = state.profile.id
+    const { data: profiles, error } = await readable('profiles')
       .select('*')
       .eq('is_active', true)
       .order('display_order')
       .order('display_name')
-    if (error) return toast('직원 목록을 불러오지 못했습니다.')
+    if (profileId !== state.profile.id || !document.querySelector('#board')) return
+    if (error) {
+      if (state.guest) document.querySelector('#board').innerHTML = '<div class="error">공개 열람 설정이 아직 적용되지 않았습니다. 관리자에게 문의해 주세요.</div>'
+      else toast('직원 목록을 불러오지 못했습니다.')
+      return
+    }
     state.profiles = profiles
     if (state.selectedProfileIds === null) {
       let saved = null
@@ -401,7 +423,7 @@ function startApp() {
       state.selectedProfileIds = new Set(state.profiles.map((profile) => profile.id))
       savePersonFilter()
     }
-    document.querySelector('#personFilterMine').onclick = () => {
+    if (!state.guest) document.querySelector('#personFilterMine').onclick = () => {
       state.selectedProfileIds = new Set([state.profile.id])
       savePersonFilter()
     }
@@ -422,14 +444,15 @@ function startApp() {
   }
 
   async function loadTasks() {
+    const profileId = state.profile.id
     const [start, end] = currentRange()
-    const { data, error } = await supabase
-      .from('tasks')
+    const { data, error } = await readable('tasks')
       .select('*')
       .gte('scheduled_date', start)
       .lte('scheduled_date', end)
       .order('scheduled_date')
       .order('created_at')
+    if (profileId !== state.profile.id || !document.querySelector('#board')) return
     if (error) {
       toast('일정을 불러오지 못했습니다.')
       return
@@ -513,7 +536,7 @@ function startApp() {
   }
 
   function fillEmployeeOptions() {
-    const options = state.profile.role === 'admin'
+    const options = state.profile.role === 'admin' || state.guest
       ? state.profiles
       : state.profiles.filter((profile) => profile.id === state.profile.id)
     document.querySelector('#employee').innerHTML = options
@@ -530,7 +553,7 @@ function startApp() {
     const [start, end] = currentRange()
     const query = document.querySelector('#search').value.trim().toLowerCase()
     const status = document.querySelector('#statusFilter').value
-    const profiles = state.view === 'mine'
+    const profiles = state.view === 'mine' && !state.guest
       ? state.profiles.filter((profile) => profile.id === state.profile.id)
       : state.profiles.filter((profile) => state.selectedProfileIds.has(profile.id))
     const visibleProfileIds = new Set(profiles.map((profile) => profile.id))
@@ -581,7 +604,7 @@ function startApp() {
         const dayTasks = profileTasks
           .filter((task) => task.scheduled_date === date)
           .sort((a, b) => order[a.status] - order[b.status] || a.title.localeCompare(b.title, 'ko'))
-        const canAdd = state.profile.role === 'admin' || profile.id === state.profile.id
+        const canAdd = !state.guest && (state.profile.role === 'admin' || profile.id === state.profile.id)
         board.insertAdjacentHTML('beforeend', `
           <div class="cell ${rowClass} ${date === today ? 'today-col' : ''}" data-employee="${profile.id}" data-date="${date}">
             ${dayTasks.map(taskHtml).join('')}
@@ -626,7 +649,7 @@ function startApp() {
     })
 
     board.querySelectorAll('.cell[data-date]').forEach((cell) => {
-      const allowed = state.profile.role === 'admin' || cell.dataset.employee === state.profile.id
+      const allowed = !state.guest && (state.profile.role === 'admin' || cell.dataset.employee === state.profile.id)
       if (!allowed) return
       cell.ondragover = (event) => { event.preventDefault(); cell.classList.add('drop-target') }
       cell.ondragleave = (event) => { if (!cell.contains(event.relatedTarget)) cell.classList.remove('drop-target') }
@@ -668,19 +691,19 @@ function startApp() {
     document.querySelector('#personTasksTitle').textContent = `${profile.display_name}님의 전체 업무`
     document.querySelector('#personTasksBody').innerHTML = '<div class="loading">전체 업무를 불러오는 중입니다…</div>'
     document.querySelector('#personTaskCounts').innerHTML = ''
-    const canAdd = state.profile.role === 'admin' || profileId === state.profile.id
+    const canAdd = !state.guest && (state.profile.role === 'admin' || profileId === state.profile.id)
     document.querySelector('#newRoutine').classList.toggle('hidden', !canAdd)
     document.querySelector('#newBacklogTask').classList.toggle('hidden', !canAdd)
     if (!dialog.open) dialog.showModal()
 
-    const completedCountRequest = supabase.from('tasks')
+    const completedCountRequest = readable('tasks')
       .select('id', { count: 'exact', head: true })
       .eq('assignee_id', profileId)
       .eq('status', 'done')
     const activeTasks = []
     let activeError = null
     for (let offset = 0; ; offset += 500) {
-      const { data, error } = await supabase.from('tasks')
+      const { data, error } = await readable('tasks')
         .select('*')
         .eq('assignee_id', profileId)
         .neq('status', 'done')
@@ -700,7 +723,7 @@ function startApp() {
     }
     state.personTasks = activeTasks
     state.completedCount = count || 0
-    const { data: routines, error: routineError } = await supabase.from('daily_routines')
+    const { data: routines, error: routineError } = await readable('daily_routines')
       .select('*')
       .eq('assignee_id', profileId)
       .order('created_at')
@@ -720,7 +743,7 @@ function startApp() {
     state.completedLoading = true
     state.completedLoadError = false
     renderPersonTasks()
-    const { data, error } = await supabase.from('tasks')
+    const { data, error } = await readable('tasks')
       .select('*')
       .eq('assignee_id', state.personTaskProfileId)
       .eq('status', 'done')
