@@ -25,6 +25,9 @@ export function createLabManagement(supabase, currentProfile) {
   const isSME = (p) => p.job_role.includes('SME')
   const isCompliance = (p) => p.team.includes('컴플라이언스')
   const isMicro = (p) => p.team.includes('미생물')
+  const minimumLevel = (d) => Math.max(d.kind === 'equipment' || (d.kind === 'pipette' && d.category === '일반QC') ? 3 : 1, Number(d.min_level) || 1)
+  const meetsLevel = (p, d, role) => (d.kind === 'equipment' && role === 'primary')
+    || (d.kind === 'pipette' && d.category !== '일반QC') || (Number(p.level) || 0) >= minimumLevel(d)
   const teamAllowed = (p, d, role) => {
     if (!d.allowed_teams || (d.kind === 'equipment' && role === 'primary')) return true
     return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
@@ -35,7 +38,7 @@ export function createLabManagement(supabase, currentProfile) {
       || (team === '시험검체실 SME' && isSME(p)))
   }
   const isEligible = (p, d, role, slot = 1) => {
-    if (!isAvailable(p) || !teamAllowed(p, d, role)) return false
+    if (!isAvailable(p) || !teamAllowed(p, d, role) || !meetsLevel(p, d, role)) return false
     if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id && (a.slot !== slot || a.assignment_role !== role))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
@@ -132,6 +135,7 @@ export function createLabManagement(supabase, currentProfile) {
     if (!d?.active || !p) return ''
     if (!isAvailable(p)) return p.is_hidden ? '삭제·숨김 인원에게 배정됨' : `${p.employment} 인원에게 배정됨`
     if (!teamAllowed(p, d, a.assignment_role)) return '업무 대상 소속과 불일치'
+    if (!meetsLevel(p, d, a.assignment_role)) return `Level ${p.level ?? 0} · 최소 Level ${minimumLevel(d)} 미달`
     if (d.kind === 'equipment' && a.assignment_role === 'deputy' && (p.level < 3 || !p.equipment_allowed)) return '기기 부 담당 Level·참여 허용 확인'
     return ''
   }
@@ -251,7 +255,7 @@ export function createLabManagement(supabase, currentProfile) {
       <label>세부 분류<input name="category" maxlength="80" placeholder="청소/정리, 기기점검, 일반QC 등" /></label>
       <label>수행 주기<input name="frequency" maxlength="100" placeholder="매일 아침 / 월 1회" /></label>
       <label>필요 인원<input name="slots" type="number" min="1" max="30" required value="1" /></label>
-      <label>기기 부 최소 Level<input name="min_level" type="number" min="1" max="4" required value="3" /></label>
+      <label>업무 최소 Level<input name="min_level" type="number" min="1" max="4" required value="1" /><small>기기 부는 최소 Level 3 · 기기 정 담당과 미생물 피펫은 별도 규칙</small></label>
       <div class="lab-team-picker"><span>대상 소속 (여러 팀 선택 가능)</span><details><summary>소속 선택</summary><div>${DUTY_TEAMS.map(([value, label]) => `<label><input type="checkbox" name="allowed_teams" value="${esc(value)}" />${esc(label)}</label>`).join('')}<div id="labLegacyTeams"></div></div></details><small>선택하지 않으면 소속 제한이 없습니다. 지정 고정업무 여부와 별개로, 선택한 소속만 새 담당 후보가 됩니다.</small></div>
       <label>상세 내용<textarea name="detail" maxlength="2000"></textarea></label>
       <label class="lab-check"><input name="fixed_only" type="checkbox" /> 지정 고정업무 (일반 자동 추천 제외)</label>
@@ -301,6 +305,7 @@ export function createLabManagement(supabase, currentProfile) {
     for (const key of ['code','kind','title','area','category','frequency','slots','min_level','detail']) {
       if (d) form.elements[key].value = d[key] ?? ''
     }
+    form.elements.min_level.min = d?.kind === 'equipment' ? '3' : '1'
     const selectedTeams = new Set((d?.allowed_teams || '').split(',').map((team) => team.trim()))
     const standard = new Set(DUTY_TEAMS.map(([value]) => value))
     dialog.querySelector('#labLegacyTeams').innerHTML = [...selectedTeams].filter((team) => team && !standard.has(team))
@@ -320,7 +325,8 @@ export function createLabManagement(supabase, currentProfile) {
     const payload = Object.fromEntries(['title','area','category','frequency','detail'].map((k) => [k, String(data.get(k) || '').trim()]))
     payload.allowed_teams = data.getAll('allowed_teams').map((team) => String(team).trim()).join(',')
     payload.slots = Number(data.get('slots'))
-    payload.min_level = Math.max(3, Number(data.get('min_level')))
+    const selectedKind = form.elements.kind.disabled ? state.duties.find((d) => d.id === id)?.kind : data.get('kind')
+    payload.min_level = selectedKind === 'equipment' ? Math.max(3, Number(data.get('min_level'))) : Number(data.get('min_level'))
     payload.fixed_only = data.get('fixed_only') === 'on'
     payload.active = data.get('active') === 'on'
     if (!form.elements.code.disabled) payload.code = String(data.get('code') || '').trim()
@@ -492,6 +498,11 @@ export function createLabManagement(supabase, currentProfile) {
     root.querySelector('[data-lab-add-duty]')?.addEventListener('click', () => openDuty())
     root.querySelectorAll('[data-lab-edit-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labEditDuty)) })
     root.querySelector('#labDutyForm')?.addEventListener('submit', saveDuty)
+    root.querySelector('#labDutyForm [name="kind"]')?.addEventListener('change', (event) => {
+      const minLevel = root.querySelector('#labDutyForm [name="min_level"]')
+      minLevel.min = event.target.value === 'equipment' ? '3' : '1'
+      if (event.target.value === 'equipment' && Number(minLevel.value) < 3) minLevel.value = '3'
+    })
     root.querySelector('[data-lab-delete-duty]')?.addEventListener('click', deleteDuty)
     root.querySelector('[data-lab-duty-cancel]')?.addEventListener('click', () => root.querySelector('#labDutyDialog').close())
     root.querySelectorAll('[data-lab-print]').forEach((b) => { b.onclick = () => {

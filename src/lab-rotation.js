@@ -13,6 +13,9 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const isSME = (p) => p.job_role.includes('SME')
   const compliance = (p) => p.team.includes('컴플라이언스')
   const micro = (p) => p.team.includes('미생물')
+  const meetsLevel = (p, d, role) => (d.kind === 'equipment' && role === 'primary')
+    || (d.kind === 'pipette' && d.category !== '일반QC')
+    || (Number(p.level) || 0) >= Math.max(d.kind === 'equipment' || d.kind === 'pipette' ? 3 : 1, Number(d.min_level) || 1)
   const teamAllowed = (p, d, role) => {
     if (!d.allowed_teams || (d.kind === 'equipment' && role === 'primary')) return true
     return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
@@ -30,7 +33,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const pipetteCount = (id) => current.filter((a) => a.person_id === id && dutyById.get(a.duty_id)?.kind === 'pipette'
     && dutyById.get(a.duty_id)?.category === '일반QC').length
   const eligible = (p, d, role) => {
-    if (!available(p) || sameDuty(d, p.id) || !teamAllowed(p, d, role)
+    if (!available(p) || sameDuty(d, p.id) || !teamAllowed(p, d, role) || !meetsLevel(p, d, role)
       || (p.recommendation_excluded ?? p.job_role.includes('지원업무'))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
@@ -79,7 +82,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
       const id = priorFor(x.duty, x.role, x.slot)
       const p = byId.get(id)
       const keepExistingPrimary = x.duty.kind === 'equipment' && x.role === 'primary' && available(p)
-      const keepExistingFixed = (x.duty.fixed_only || ['DY-001','DY-002'].includes(x.duty.code)) && available(p)
+      const keepExistingFixed = (x.duty.fixed_only || ['DY-001','DY-002'].includes(x.duty.code))
+        && available(p) && meetsLevel(p, x.duty, x.role)
       place(x.duty, x.role, x.slot, id && (keepExistingPrimary || keepExistingFixed || eligible(p, x.duty, x.role)) ? id : null)
     }
   }
