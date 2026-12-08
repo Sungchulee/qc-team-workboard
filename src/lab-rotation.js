@@ -46,7 +46,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
       return true
     }
     if (d.kind === 'daily') {
-      if (compliance(p)) return d.area.includes('3층') && d.area.includes('사무실') && d.category.includes('청소')
+      if (compliance(p)) return Boolean(d.allowed_teams.trim())
       if (micro(p)) return p.daily_allowed || d.fixed_only
       if (!d.fixed_only && (!p.daily_allowed || isSME(p) || p.job_role.includes('팀장'))) return false
       return true

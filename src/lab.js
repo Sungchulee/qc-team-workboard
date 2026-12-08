@@ -77,7 +77,7 @@ export function createLabManagement(supabase, currentProfile) {
       return p.equipment_allowed && !isCompliance(p) && !isMicro(p) && !isSME(p)
     }
     if (d.kind === 'daily') {
-      if (isCompliance(p)) return d.area.includes('3층') && d.area.includes('사무실') && d.category.includes('청소')
+      if (isCompliance(p)) return Boolean(d.allowed_teams.trim())
       if (isMicro(p)) return p.daily_allowed || d.fixed_only
       if (!d.fixed_only && (!p.daily_allowed || isSME(p) || p.job_role.includes('팀장'))) return false
       return true
