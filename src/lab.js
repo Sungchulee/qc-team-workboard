@@ -27,7 +27,7 @@ const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 export function createLabManagement(supabase, currentProfile) {
-  const state = { people: [], duties: [], assignments: [], events: [], years: [], roomSmes: [], roomSmesReady: true, year: 2027, published: false, tab: 'overview', kind: 'all', search: '', showInactiveDuties: false, showArchivedHistory: false, personId: '', personFilter: '시험자', selectedPersonIds: new Set(), loaded: false, error: '', showHidden: false, proposal: null }
+  const state = { people: [], duties: [], assignments: [], events: [], years: [], roomSmes: [], roomSmesReady: true, year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personSearch: '', showInactiveDuties: false, showArchivedHistory: false, personId: '', personFilter: '시험자', selectedPersonIds: new Set(), loaded: false, error: '', showHidden: false, proposal: null }
   const root = document.querySelector('#labTrack')
   const admin = currentProfile.role === 'admin'
   const guest = currentProfile.role === 'guest'
@@ -283,9 +283,11 @@ export function createLabManagement(supabase, currentProfile) {
       ? roleCategory(x.job_role) !== '시험자' : roleCategory(x.job_role) === state.personFilter))
       .sort((a, b) => personMetrics(b.id).score - personMetrics(a.id).score
         || personMetrics(b.id).count - personMetrics(a.id).count || a.name.localeCompare(b.name, 'ko'))
-    const p = visible.find((item) => item.id === state.personId) || visible[0]
+    const matches = (x) => `${x.name} ${x.team}`.toLocaleLowerCase('ko-KR').includes(state.personSearch.toLocaleLowerCase('ko-KR').trim())
+    const matching = visible.filter(matches)
+    const p = matching.find((item) => item.id === state.personId) || matching[0]
     state.personId = p?.id || ''
-    const selectedVisible = visible.filter((x) => !x.is_hidden)
+    const selectedVisible = matching.filter((x) => !x.is_hidden)
     const allVisibleSelected = selectedVisible.length > 0 && selectedVisible.every((x) => state.selectedPersonIds.has(x.id))
     const recommended = admin && p ? suggestions(p) : []
     const recommendedByKind = TYPES.map((kind) => ({ kind, total: recommended.filter(({ d }) => d.kind === kind).length,
@@ -298,10 +300,10 @@ export function createLabManagement(supabase, currentProfile) {
           : recommended.length ? '참여 허용·Level·소속 조건을 확인한 후보입니다. 이관 검토를 눌러 변경 사유를 입력하고 확정하면 실제 업무가 이동합니다.'
             : '추천 가능한 업무가 없습니다. 참여 허용, Level, 소속을 확인하거나 전체 배정표에서 직접 배정해 주세요.'
     return `<div class="lab-columns lab-person-layout"><section class="lab-panel"><div class="lab-section-head"><h2>인원마스터</h2>${admin ? '<button class="primary" data-lab-add-person>+ 인원 추가</button>' : ''}</div><p>일일·기기 부·조별 참여 허용과 Level을 관리합니다. 인사 변동 시 배정표에서 이관을 확정하세요.</p>
-      <div class="lab-person-filters"><label>역할별 보기 <select id="labRoleFilter">${[['시험자','시험자'],['SME/중간관리자','SME/중간관리자'],['팀장','팀장'],['부서장','부서장'],['managers','관리자 전체'],['all','전체']].map(([key, label]) => `<option value="${key}" ${state.personFilter === key ? 'selected' : ''}>${label} (${key === 'all' ? all.length : all.filter((x) => key === 'managers' ? roleCategory(x.job_role) !== '시험자' : roleCategory(x.job_role) === key).length})</option>`).join('')}</select></label></div>
+      <div class="lab-person-filters"><label>역할별 보기 <select id="labRoleFilter">${[['시험자','시험자'],['SME/중간관리자','SME/중간관리자'],['팀장','팀장'],['부서장','부서장'],['managers','관리자 전체'],['all','전체']].map(([key, label]) => `<option value="${key}" ${state.personFilter === key ? 'selected' : ''}>${label} (${key === 'all' ? all.length : all.filter((x) => key === 'managers' ? roleCategory(x.job_role) !== '시험자' : roleCategory(x.job_role) === key).length})</option>`).join('')}</select></label><label>인원 검색 <input id="labPersonSearch" type="search" value="${esc(state.personSearch)}" placeholder="이름·소속" /></label><span id="labPersonCount">${matching.length}명</span></div>
       <label class="lab-check"><input id="labShowHidden" type="checkbox" ${state.showHidden ? 'checked' : ''} /> 삭제·숨김 인원 표시</label>
       ${admin ? `<div class="lab-bulk-actions"><label class="lab-check"><input id="labSelectAllPeople" type="checkbox" ${allVisibleSelected ? 'checked' : ''} ${selectedVisible.length ? '' : 'disabled'} /> 현재 목록 전체 선택</label><button type="button" class="danger" data-lab-delete-selected ${state.selectedPersonIds.size ? '' : 'disabled'}>선택 삭제 (${state.selectedPersonIds.size})</button></div>` : ''}
-      <div class="lab-people-list">${visible.map((x) => { const m = personMetrics(x.id); return `<div class="lab-person-row">${admin ? `<input type="checkbox" data-lab-select-person="${x.id}" aria-label="${esc(x.name)} 선택" ${state.selectedPersonIds.has(x.id) ? 'checked' : ''} ${x.is_hidden ? 'disabled' : ''} />` : ''}<button type="button" class="lab-person-choice ${p?.id === x.id ? 'active' : ''}" data-lab-person="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.team)} · ${esc(x.employment)}${x.is_hidden ? ' · 숨김' : ''}</span><em>${m.count}건 · ${scoreText(m.score)}점</em></button></div>` }).join('') || '<p>이 구분에 표시할 인원이 없습니다.</p>'}</div></section>
+      <div class="lab-people-list">${visible.map((x) => { const m = personMetrics(x.id); return `<div class="lab-person-row ${matches(x) ? '' : 'hidden'}" data-person-search="${esc(`${x.name} ${x.team}`.toLocaleLowerCase('ko-KR'))}">${admin ? `<input type="checkbox" data-lab-select-person="${x.id}" aria-label="${esc(x.name)} 선택" ${state.selectedPersonIds.has(x.id) ? 'checked' : ''} ${x.is_hidden ? 'disabled' : ''} />` : ''}<button type="button" class="lab-person-choice ${p?.id === x.id ? 'active' : ''}" data-lab-person="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.team)} · ${esc(x.employment)}${x.is_hidden ? ' · 숨김' : ''}</span><em>${m.count}건 · ${scoreText(m.score)}점</em></button></div>` }).join('')}<p id="labPersonEmpty" class="${matching.length ? 'hidden' : ''}">검색 결과가 없습니다.</p></div></section>
       <section class="lab-panel">${p ? `<div class="lab-section-head"><h2>${esc(p.name)} · 배정 현황</h2><span>${personMetrics(p.id).count}건 · ${scoreText(personMetrics(p.id).score)}점</span></div>
       ${admin ? `<form id="labPersonForm" class="lab-person-form"><label>이름<input name="name" maxlength="60" required value="${esc(p.name)}" /></label><label>소속<select name="team" required><option value="">소속 선택</option>${[...new Set([...PERSON_TEAMS,...state.people.map((x) => x.team).filter(Boolean)])].map((team) => `<option value="${esc(team)}" ${p.team === team ? 'selected' : ''}>${esc(team)}</option>`).join('')}</select></label><label>역할<select name="job_role" required>${ROLES.map((role) => `<option value="${role}" ${roleCategory(p.job_role) === role ? 'selected' : ''}>${role}</option>`).join('')}</select></label><label>Level<select name="level">${['','1','2','3','4'].map((v) => `<option value="${v}" ${String(p.level ?? '') === v ? 'selected' : ''}>${v || '미정'}</option>`).join('')}</select></label>
       <label>상태<select name="employment">${['재직','휴직','퇴사','전배','입사예정'].map((v) => `<option ${p.employment === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label>입사일<input name="hire_date" type="date" value="${esc(p.hire_date)}" /><small>신규 등록일이 기본값 · 실제 입사일로 수정 가능</small></label>
@@ -351,6 +353,8 @@ export function createLabManagement(supabase, currentProfile) {
       ? `<section class="lab-print-page lab-sme-print-page"><h2>Q-Flow · ${state.year} 실별 SME 정 담당 및 수행 업무${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 · 출력일 ${esc(today())} · 기기별 정 담당 배정과 별도</p><table><thead><tr><th>담당 실·구역</th><th>SME 정 담당</th><th>담당 업무 요약</th></tr></thead><tbody>${smeRows.map((row) => `<tr><td>${esc(row.room_name)}</td><td>${esc(row.sme_name || '미지정')}</td><td>${esc(row.responsibilities || '미작성')}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 확인'}</footer></section>` : ''
     const dutyPages = TYPES.flatMap((kind) => {
       const items = state.duties.filter((d) => d.active && d.kind === kind)
+        .sort((a, b) => a.title.localeCompare(b.title, 'ko-KR', { numeric: true })
+          || a.area.localeCompare(b.area, 'ko-KR') || a.code.localeCompare(b.code))
       return Array.from({ length: Math.ceil(items.length / 42) }, (_, i) => page(`${KINDS[kind]} 배정표 (${i + 1}/${Math.ceil(items.length / 42)})`, items.slice(i * 42, i * 42 + 42)))
     }).join('')
     const cards = printPersonCards()
@@ -656,16 +660,38 @@ export function createLabManagement(supabase, currentProfile) {
       state.selectedPersonIds.clear()
       render()
     })
+    const personSearch = root.querySelector('#labPersonSearch')
+    if (personSearch) {
+      let composing = false
+      const update = () => {
+        state.personSearch = personSearch.value
+        const query = state.personSearch.toLocaleLowerCase('ko-KR').trim()
+        const rows = [...root.querySelectorAll('.lab-person-row')]
+        rows.forEach((row) => row.classList.toggle('hidden', !row.dataset.personSearch.includes(query)))
+        const count = rows.filter((row) => !row.classList.contains('hidden')).length
+        root.querySelector('#labPersonCount').textContent = `${count}명`
+        root.querySelector('#labPersonEmpty').classList.toggle('hidden', count > 0)
+        const available = [...root.querySelectorAll('.lab-person-row:not(.hidden) [data-lab-select-person]:not(:disabled)')]
+        const selectAll = root.querySelector('#labSelectAllPeople')
+        if (selectAll) {
+          selectAll.disabled = !available.length
+          selectAll.checked = available.length > 0 && available.every((box) => box.checked)
+        }
+      }
+      personSearch.addEventListener('compositionstart', () => { composing = true })
+      personSearch.addEventListener('compositionend', () => { composing = false; update() })
+      personSearch.addEventListener('input', (event) => { if (!composing && !event.isComposing) update() })
+    }
     root.querySelectorAll('[data-lab-select-person]').forEach((box) => { box.onchange = () => {
       if (box.checked) state.selectedPersonIds.add(box.dataset.labSelectPerson)
       else state.selectedPersonIds.delete(box.dataset.labSelectPerson)
       const button = root.querySelector('[data-lab-delete-selected]')
       button.disabled = !state.selectedPersonIds.size
       button.textContent = `선택 삭제 (${state.selectedPersonIds.size})`
-      root.querySelector('#labSelectAllPeople').checked = [...root.querySelectorAll('[data-lab-select-person]:not(:disabled)')].every((item) => item.checked)
+      root.querySelector('#labSelectAllPeople').checked = [...root.querySelectorAll('.lab-person-row:not(.hidden) [data-lab-select-person]:not(:disabled)')].every((item) => item.checked)
     } })
     root.querySelector('#labSelectAllPeople')?.addEventListener('change', (event) => {
-      root.querySelectorAll('[data-lab-select-person]:not(:disabled)').forEach((box) => {
+      root.querySelectorAll('.lab-person-row:not(.hidden) [data-lab-select-person]:not(:disabled)').forEach((box) => {
         box.checked = event.target.checked
         if (box.checked) state.selectedPersonIds.add(box.dataset.labSelectPerson)
         else state.selectedPersonIds.delete(box.dataset.labSelectPerson)
