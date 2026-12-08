@@ -121,6 +121,9 @@
   .lab-print-page th { background: #e2e8f0 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .lab-print-page th:nth-child(1) { width: 9%; } .lab-print-page th:nth-child(2) { width: 17%; }
   .lab-print-page th:nth-child(3) { width: 35%; } .lab-print-page th:nth-child(4) { width: 26%; }
+  .lab-print-equipment th:nth-child(1) { width: 9%; } .lab-print-equipment th:nth-child(2) { width: 14%; }
+  .lab-print-equipment th:nth-child(3) { width: 27%; } .lab-print-equipment th:nth-child(4) { width: 22%; }
+  .lab-print-equipment th:nth-child(5) { width: 28%; }
   .lab-print-page footer { font-size: 7pt; margin-top: 2mm; }
   .lab-print-people { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2mm; }
   .lab-print-person { border: .3mm solid #cbd5e1; padding: 1.5mm; break-inside: avoid; min-height: 75mm; overflow-wrap: anywhere; }

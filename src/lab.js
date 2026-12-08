@@ -4,6 +4,7 @@ import { planLabYear } from './lab-rotation.js'
 const KINDS = { daily: '아침 청소·정리', equipment: '기기 정·부', fixed: '고정·지원', pipette: '피펫', group: '조편성' }
 const TYPES = Object.keys(KINDS)
 const EQUIPMENT_MORNING = '기기 부 담당: 매일 아침 장비 주변 청소 및 점검'
+const EQUIPMENT_FREQUENCY = '시험기기 인수인계 자료 및 시험기기 LIMS 관리 참고'
 const ROLES = ['부서장', '팀장', 'SME/중간관리자', '시험자']
 const roleCategory = (role) => /부서장/.test(role) ? '부서장' : /팀장/.test(role) ? '팀장'
   : /SME|중간관리자|코디네이터/.test(role) ? 'SME/중간관리자' : '시험자'
@@ -25,6 +26,7 @@ export function createLabManagement(supabase, currentProfile) {
   const roleOf = (d) => d.kind === 'equipment' ? 'deputy' : d.kind === 'group' ? 'member' : 'primary'
   const assigned = (d, role, slot = 1) => state.assignments.find((a) => a.duty_id === d.id && a.assignment_role === role && a.slot === slot)
   const dutyWeight = (d) => Number(d?.weight ?? 1)
+  const dutyFrequency = (d) => d.kind === 'equipment' ? EQUIPMENT_FREQUENCY : d.frequency
   const scoreText = (value) => Number(value.toFixed(2)).toLocaleString('ko-KR', { maximumFractionDigits: 2 })
   const personMetrics = (id) => state.assignments.reduce((result, a) => {
     const d = state.duties.find((item) => item.id === a.duty_id && item.active)
@@ -197,7 +199,7 @@ export function createLabManagement(supabase, currentProfile) {
     const cell = (r, slot) => { const a = assigned(d, r, slot); const p = a && peopleById().get(a.person_id)
       return `<span class="lab-assignee ${p && !isAvailable(p) ? 'lab-invalid' : ''}">${p ? esc(p.name) : '<em>미배정</em>'}</span>${admin ? `<button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${slot}" data-lab-role="${r}">${a ? '변경' : '배정'}</button>` : ''}` }
     return `<tr class="${d.active ? '' : 'lab-disabled'}"><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td><b>${esc(d.title)}</b><small>가중치 ${scoreText(dutyWeight(d))}점 · 최소 Level ${d.min_level ?? '미정'} · ${esc(d.category)}${d.detail ? ` · ${esc(d.detail)}` : ''}${d.kind === 'equipment' ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}</small></td>
-      <td>${esc(d.frequency)}${admin ? `<button class="lab-edit" data-lab-edit-duty="${d.id}">업무 수정</button><button class="lab-edit" data-lab-copy-duty="${d.id}">복사해 등록</button>` : ''}</td><td>${d.kind === 'equipment' ? `<div class="lab-assignment">정 ${cell('primary', 1)}</div>` : ''}
+      <td>${esc(dutyFrequency(d))}${admin ? `<button class="lab-edit" data-lab-edit-duty="${d.id}">업무 수정</button><button class="lab-edit" data-lab-copy-duty="${d.id}">복사해 등록</button>` : ''}</td><td>${d.kind === 'equipment' ? `<div class="lab-assignment">정 ${cell('primary', 1)}</div>` : ''}
       ${Array.from({ length: d.slots }, (_, i) => `<div class="lab-assignment">${d.kind === 'equipment' ? '부 ' : d.slots > 1 ? `${i + 1} ` : ''}${cell(role, i + 1)}</div>`).join('')}</td></tr>`
   }
   const filteredDuties = () => state.duties.filter((d) => (state.showInactiveDuties || d.active)
@@ -288,7 +290,7 @@ export function createLabManagement(supabase, currentProfile) {
     state.showArchivedHistory = false
     await load()
   }
-  const page = (heading, rows) => `<section class="lab-print-page"><h2>Q-Flow · ${state.year} ${heading}${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · 담당 변경 시 사이트의 변경이력 확인${rows.some((d) => d.kind === 'equipment') ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}${rows.some((d) => d.kind === 'daily') ? ' · 아침업무: 아침 청소 및 정리 (최소 Level은 업무별 설정)' : ''}</p><table><thead><tr><th>ID</th><th>구역</th><th>업무</th><th>담당</th><th>주기</th></tr></thead><tbody>${rows.map((d) => `<tr><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td>${esc(d.title)}</td><td>${d.kind === 'equipment' ? `정 ${esc(name(assigned(d, 'primary')?.person_id))} / 부 ` : ''}${Array.from({ length: d.slots }, (_, i) => esc(name(assigned(d, roleOf(d), i + 1)?.person_id))).join(' · ')}</td><td>${esc(d.frequency)}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 담당자 및 자격 확인'}</footer></section>`
+  const page = (heading, rows) => `<section class="lab-print-page ${rows[0]?.kind === 'equipment' ? 'lab-print-equipment' : ''}"><h2>Q-Flow · ${state.year} ${heading}${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · 담당 변경 시 사이트의 변경이력 확인${rows.some((d) => d.kind === 'equipment') ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}${rows.some((d) => d.kind === 'daily') ? ' · 아침업무: 아침 청소 및 정리 (최소 Level은 업무별 설정)' : ''}</p><table><thead><tr><th>ID</th><th>구역</th><th>업무</th><th>담당</th><th>주기</th></tr></thead><tbody>${rows.map((d) => `<tr><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td>${esc(d.title)}</td><td>${d.kind === 'equipment' ? `정 ${esc(name(assigned(d, 'primary')?.person_id))} / 부 ` : ''}${Array.from({ length: d.slots }, (_, i) => esc(name(assigned(d, roleOf(d), i + 1)?.person_id))).join(' · ')}</td><td>${esc(dutyFrequency(d))}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 담당자 및 자격 확인'}</footer></section>`
   function printPersonCards() {
     return state.people.filter(isAvailable).flatMap((p) => {
       const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter(({ d }) => d?.active)
@@ -319,7 +321,7 @@ export function createLabManagement(supabase, currentProfile) {
       <label>업무 유형<select name="kind">${TYPES.map((k) => `<option value="${k}">${KINDS[k]}</option>`).join('')}</select></label>
       <label>업무명<input name="title" maxlength="200" required /></label><label>구역<input name="area" maxlength="100" placeholder="예: 2층 이화학시험실" /></label>
       <label>세부 분류<input name="category" maxlength="80" placeholder="청소/정리, 일반QC 등" /><small>아침업무의 세부 분류는 청소/정리입니다.</small></label>
-      <label>수행 주기<input name="frequency" maxlength="100" placeholder="매일 아침 / 월 1회" /></label>
+      <label>수행 주기<input name="frequency" maxlength="100" placeholder="매일 아침 / 월 1회" /><small>기기 정·부 업무는 시험기기 인수인계 자료 및 시험기기 LIMS 관리 참고로 통일됩니다.</small></label>
       <label>가중치 (점)<input name="weight" type="number" min="0" max="100" step="0.01" required value="1" /><small>기존 업무는 기본 1점이며, 변경하면 담당자 합계에 즉시 반영됩니다.</small></label>
       <label>필요 인원<input name="slots" type="number" min="1" max="30" required value="1" /></label>
       <div class="lab-level-field"><span>업무 최소 Level</span><div class="lab-level-options"><label><input type="radio" name="min_level" value="" checked />미정</label>${[1,2,3,4].map((level) => `<label><input type="radio" name="min_level" value="${level}" />Level ${level}</label>`).join('')}</div><small>새 업무는 미정이 기본값입니다. 업무별로 선택하고 언제든 수정할 수 있습니다.</small></div>
@@ -399,8 +401,11 @@ export function createLabManagement(supabase, currentProfile) {
   }
   function syncDailyFields(form) {
     const daily = form.elements.kind.value === 'daily'
+    const equipment = form.elements.kind.value === 'equipment'
     form.elements.category.readOnly = daily
     if (daily) form.elements.category.value = '청소/정리'
+    form.elements.frequency.readOnly = equipment
+    if (equipment) form.elements.frequency.value = EQUIPMENT_FREQUENCY
   }
   async function saveDuty(event) {
     event.preventDefault()
@@ -411,6 +416,7 @@ export function createLabManagement(supabase, currentProfile) {
     payload.weight = Number(data.get('weight'))
     if (!Number.isFinite(payload.weight) || payload.weight < 0 || payload.weight > 100) return alert('가중치는 0~100점 사이로 입력해 주세요.')
     const selectedKind = form.elements.kind.disabled ? state.duties.find((d) => d.id === id)?.kind : data.get('kind')
+    if (selectedKind === 'equipment') payload.frequency = EQUIPMENT_FREQUENCY
     if (!id && form.dataset.copyFrom && payload.title === state.duties.find((d) => d.id === form.dataset.copyFrom)?.title) {
       return alert('복사한 업무는 새 업무명으로 바꿔 주세요.')
     }
