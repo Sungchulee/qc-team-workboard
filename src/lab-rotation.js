@@ -18,6 +18,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
     return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
       ['QC 공통', 'QC 전체'].includes(team) || team === p.team
       || (team === '제품분석팀' && /^제품분석.*팀$/.test(p.team))
+      || (['미생물시험팀', '미생물분석팀'].includes(team) && ['미생물시험팀', '미생물분석팀'].includes(p.team))
       || (team === '제품분석팀 SME' && /^제품분석.*팀$/.test(p.team) && isSME(p))
       || (team === '시험검체실 SME' && isSME(p)))
   }
