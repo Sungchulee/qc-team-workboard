@@ -334,14 +334,16 @@ export function createLabManagement(supabase, currentProfile) {
   }
   const page = (heading, rows) => `<section class="lab-print-page ${rows[0]?.kind === 'equipment' ? 'lab-print-equipment' : ''}"><h2>Q-Flow · ${state.year} ${heading}${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · 담당 변경 시 사이트의 변경이력 확인${rows.some((d) => d.kind === 'equipment') ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}${rows.some((d) => d.kind === 'daily') ? ' · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)' : ''}</p><table><thead><tr><th>ID</th><th>구역</th><th>업무</th><th>담당</th><th>주기</th></tr></thead><tbody>${rows.map((d) => `<tr><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td>${esc(d.title)}</td><td>${d.kind === 'equipment' ? `정 ${esc(name(assigned(d, 'primary')?.person_id))} / 부 ` : ''}${Array.from({ length: d.slots }, (_, i) => esc(name(assigned(d, roleOf(d), i + 1)?.person_id))).join(' · ')}</td><td>${esc(dutyFrequency(d))}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 담당자 및 자격 확인'}</footer></section>`
   function printPersonCards() {
-    return state.people.filter(isAvailable).flatMap((p) => {
-      const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter(({ d }) => d?.active)
-        .sort((a, b) => TYPES.indexOf(a.d.kind) - TYPES.indexOf(b.d.kind) || a.d.code.localeCompare(b.d.code))
-      if (!items.length) return []
-      const total = Math.ceil(items.length / 12)
-      return Array.from({ length: total }, (_, i) => `<div class="lab-print-person"><h3>${esc(p.name)} ${total > 1 ? `(${i + 1}/${total})` : ''}<small>${esc(p.team)} · ${esc(p.employment)} · ${items.length}건 · ${scoreText(items.reduce((sum, x) => sum + dutyWeight(x.d, x.a.assignment_role), 0))}점</small></h3>
-        <ul>${items.slice(i * 12, i * 12 + 12).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>· ${esc(d.area || '구역 미지정')}</small></li>`).join('')}</ul></div>`)
-    })
+    return state.people.filter(isAvailable)
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko-KR') || String(a.source_code || '').localeCompare(String(b.source_code || '')))
+      .flatMap((p) => {
+        const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter(({ d }) => d?.active)
+          .sort((a, b) => TYPES.indexOf(a.d.kind) - TYPES.indexOf(b.d.kind) || a.d.code.localeCompare(b.d.code))
+        if (!items.length) return []
+        const total = Math.ceil(items.length / 12)
+        return Array.from({ length: total }, (_, i) => `<div class="lab-print-person"><h3>${esc(p.name)} ${total > 1 ? `(${i + 1}/${total})` : ''}<small>${esc(p.team)} · ${esc(p.employment)} · ${items.length}건 · ${scoreText(items.reduce((sum, x) => sum + dutyWeight(x.d, x.a.assignment_role), 0))}점</small></h3>
+          <ul>${items.slice(i * 12, i * 12 + 12).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>· ${esc(d.area || '구역 미지정')}</small></li>`).join('')}</ul></div>`)
+      })
   }
   function printView() {
     const smeRows = roomSmeRows()
