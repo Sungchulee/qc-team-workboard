@@ -369,10 +369,15 @@ export function createLabManagement(supabase, currentProfile) {
     if (!id) payload.year = state.year
     if (id && state.assignments.some((a) => a.duty_id === id && a.slot > payload.slots)) return alert('이미 배정된 순번보다 필요 인원을 줄일 수 없습니다.')
     const button = form.querySelector('[type="submit"]'); button.disabled = true
-    const { error } = id ? await supabase.from('lab_duties').update(payload).eq('id', id)
-      : await supabase.from('lab_duties').insert(payload)
+    const { data: savedDuty, error } = id
+      ? await supabase.from('lab_duties').update(payload).eq('id', id).select('min_level').single()
+      : await supabase.from('lab_duties').insert(payload).select('min_level').single()
     button.disabled = false
     if (error) return alert(`업무를 저장하지 못했습니다: ${error.message}`)
+    if (savedDuty.min_level !== selectedLevel) {
+      await load()
+      return alert(`선택한 최소 Level이 저장 과정에서 ${savedDuty.min_level ?? '미정'}으로 변경되었습니다. Supabase의 이전 아침업무 고정 규칙이 남아 있습니다. SQL Editor에서 최신 아침업무 Level 수정 SQL을 실행해 주세요.`)
+    }
     root.querySelector('#labDutyDialog').close()
     await load()
   }
