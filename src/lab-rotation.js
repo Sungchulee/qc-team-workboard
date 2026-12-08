@@ -40,7 +40,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
       || (p.recommendation_excluded ?? p.job_role.includes('지원업무'))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
-      if (microDuty(d)) return p.equipment_allowed && (p.level || 0) >= Math.max(4, d.min_level)
+      if (microDuty(d)) return p.equipment_allowed && (p.level || 0) >= Math.max(3, d.min_level)
       if (!p.equipment_allowed || (p.level || 0) < Math.max(3, d.min_level) || compliance(p) || micro(p) || isSME(p)) return false
       return true
     }

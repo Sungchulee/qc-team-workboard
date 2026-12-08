@@ -48,7 +48,7 @@ export function createLabManagement(supabase, currentProfile) {
     if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id && (a.slot !== slot || a.assignment_role !== role))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
-      if (isMicroDuty(d)) return p.equipment_allowed && p.level >= Math.max(4, d.min_level)
+      if (isMicroDuty(d)) return p.equipment_allowed && p.level >= Math.max(3, d.min_level)
       return p.equipment_allowed && p.level >= Math.max(3, d.min_level) && !isCompliance(p) && !isMicro(p) && !isSME(p)
     }
     if (d.kind === 'daily') {
@@ -144,7 +144,7 @@ export function createLabManagement(supabase, currentProfile) {
     if (!teamAllowed(p, d, a.assignment_role)) return '업무 대상 소속과 불일치'
     if (['daily', 'equipment'].includes(d.kind) && isMicro(p) !== isMicroDuty(d)) return '미생물실 전용·일반 QC 업무 구분 확인'
     if (!meetsLevel(p, d, a.assignment_role)) return `Level ${p.level ?? 0} · 최소 Level ${minimumLevel(d)} 미달`
-    if (d.kind === 'equipment' && a.assignment_role === 'deputy' && (p.level < (isMicroDuty(d) ? 4 : 3) || !p.equipment_allowed)) return '기기 부 담당 Level·참여 허용 확인'
+    if (d.kind === 'equipment' && a.assignment_role === 'deputy' && (p.level < 3 || !p.equipment_allowed)) return '기기 부 담당 Level·참여 허용 확인'
     return ''
   }
   const issues = () => state.assignments.filter((a) => issueReason(a))
@@ -262,7 +262,7 @@ export function createLabManagement(supabase, currentProfile) {
       <label>세부 분류<input name="category" maxlength="80" placeholder="청소/정리, 기기점검, 일반QC 등" /></label>
       <label>수행 주기<input name="frequency" maxlength="100" placeholder="매일 아침 / 월 1회" /></label>
       <label>필요 인원<input name="slots" type="number" min="1" max="30" required value="1" /></label>
-      <label>업무 최소 Level<input name="min_level" type="number" min="1" max="4" required value="1" /><small>일반 기기 부는 최소 Level 3 · 미생물실 기기 부는 Level 4</small></label>
+      <label>업무 최소 Level<select name="min_level"><option value="">미정</option>${[1,2,3,4].map((level) => `<option value="${level}">Level ${level}</option>`).join('')}</select><small>미정이면 업무별 추가 기준이 없습니다. 기기 부 담당은 공통 기준 Level 3이 적용됩니다.</small></label>
       <div class="lab-team-picker"><span>대상 소속 (여러 팀 선택 가능)</span><details><summary>소속 선택</summary><div>${DUTY_TEAMS.map(([value, label]) => `<label><input type="checkbox" name="allowed_teams" value="${esc(value)}" />${esc(label)}</label>`).join('')}<div id="labLegacyTeams"></div></div></details><small>미생물실 아침·일일/기기 업무는 구역에 ‘미생물’을 입력하고 미생물분석팀만 선택해 주세요. 일반 QC 아침·일일/기기 업무는 미생물팀을 배정할 수 없습니다.</small></div>
       <label>상세 내용<textarea name="detail" maxlength="2000"></textarea></label>
       <label class="lab-check"><input name="fixed_only" type="checkbox" /> 지정 고정업무 (일반 자동 추천 제외)</label>
@@ -312,7 +312,6 @@ export function createLabManagement(supabase, currentProfile) {
     for (const key of ['code','kind','title','area','category','frequency','slots','min_level','detail']) {
       if (d) form.elements[key].value = d[key] ?? ''
     }
-    form.elements.min_level.min = d?.kind === 'equipment' ? '3' : '1'
     const selectedTeams = new Set((d?.allowed_teams || '').split(',').map((team) => team.trim()))
     const standard = new Set(DUTY_TEAMS.map(([value]) => value))
     dialog.querySelector('#labLegacyTeams').innerHTML = [...selectedTeams].filter((team) => team && !standard.has(team))
@@ -333,13 +332,13 @@ export function createLabManagement(supabase, currentProfile) {
     payload.allowed_teams = data.getAll('allowed_teams').map((team) => String(team).trim()).join(',')
     payload.slots = Number(data.get('slots'))
     const selectedKind = form.elements.kind.disabled ? state.duties.find((d) => d.id === id)?.kind : data.get('kind')
-    payload.min_level = selectedKind === 'equipment' ? Math.max(3, Number(data.get('min_level'))) : Number(data.get('min_level'))
+    const selectedLevel = data.get('min_level') ? Number(data.get('min_level')) : null
+    payload.min_level = selectedLevel === null ? null : selectedKind === 'equipment' ? Math.max(3, selectedLevel) : selectedLevel
     if (['daily', 'equipment'].includes(selectedKind)) {
       const microArea = payload.area.includes('미생물')
       const teams = payload.allowed_teams.split(',').filter(Boolean)
       const microOnly = teams.length > 0 && teams.every((team) => team.includes('미생물'))
       if (microArea !== microOnly) return alert('미생물실 업무는 구역에 ‘미생물’을 입력하고 대상 소속을 미생물분석팀만 선택해 주세요. 일반 QC 업무에는 미생물팀을 선택할 수 없습니다.')
-      if (microArea && selectedKind === 'equipment') payload.min_level = 4
     }
     payload.fixed_only = data.get('fixed_only') === 'on'
     payload.active = data.get('active') === 'on'
@@ -521,8 +520,7 @@ export function createLabManagement(supabase, currentProfile) {
     root.querySelector('#labDutyForm')?.addEventListener('submit', saveDuty)
     root.querySelector('#labDutyForm [name="kind"]')?.addEventListener('change', (event) => {
       const minLevel = root.querySelector('#labDutyForm [name="min_level"]')
-      minLevel.min = event.target.value === 'equipment' ? '3' : '1'
-      if (event.target.value === 'equipment' && Number(minLevel.value) < 3) minLevel.value = '3'
+      if (event.target.value === 'equipment' && minLevel.value && Number(minLevel.value) < 3) minLevel.value = '3'
     })
     root.querySelector('[data-lab-delete-duty]')?.addEventListener('click', deleteDuty)
     root.querySelector('[data-lab-duty-cancel]')?.addEventListener('click', () => root.querySelector('#labDutyDialog').close())
