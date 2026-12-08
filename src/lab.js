@@ -7,7 +7,7 @@ const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 export function createLabManagement(supabase, currentProfile) {
-  const state = { people: [], duties: [], assignments: [], events: [], years: [], year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personId: '', loaded: false, error: '', showHidden: false, proposal: null }
+  const state = { people: [], duties: [], assignments: [], events: [], years: [], year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personId: '', personFilter: 'tester', selectedPersonIds: new Set(), loaded: false, error: '', showHidden: false, proposal: null }
   const root = document.querySelector('#labTrack')
   const admin = currentProfile.role === 'admin'
   const peopleById = () => new Map(state.people.map((p) => [p.id, p]))
@@ -83,6 +83,7 @@ export function createLabManagement(supabase, currentProfile) {
         readAll('lab_years', (q) => q.order('year')),
       ])
       state.people = people
+      state.selectedPersonIds = new Set([...state.selectedPersonIds].filter((id) => people.some((p) => p.id === id && !p.is_hidden)))
       state.duties = duties
       if (!people.some((p) => p.id === state.personId)) state.personId = people[0]?.id || ''
       const ids = new Set(duties.map((d) => d.id))
@@ -119,18 +120,22 @@ export function createLabManagement(supabase, currentProfile) {
     bind()
   }
   const gapCount = () => state.duties.filter((d) => d.active && d.kind !== 'group').reduce((n, d) => n + Array.from({ length: d.slots }, (_, i) => assigned(d, roleOf(d), i + 1) ? 0 : 1).reduce((a, b) => a + b, 0), 0)
-  const issues = () => state.assignments.filter((a) => {
+  const issueReason = (a) => {
     const d = dutiesById().get(a.duty_id), p = peopleById().get(a.person_id)
-    return d && p && (!isAvailable(p) || !teamAllowed(p, d, a.assignment_role)
-      || (d.kind === 'equipment' && a.assignment_role === 'deputy' && (p.level < 3 || !p.equipment_allowed)))
-  })
+    if (!d || !p) return ''
+    if (!isAvailable(p)) return p.is_hidden ? '삭제·숨김 인원에게 배정됨' : `${p.employment} 인원에게 배정됨`
+    if (!teamAllowed(p, d, a.assignment_role)) return '업무 대상 소속과 불일치'
+    if (d.kind === 'equipment' && a.assignment_role === 'deputy' && (p.level < 3 || !p.equipment_allowed)) return '기기 부 담당 Level·참여 허용 확인'
+    return ''
+  }
+  const issues = () => state.assignments.filter((a) => issueReason(a))
   function overview() {
     const assignedPeople = new Set(state.assignments.map((a) => a.person_id)).size
     const counts = TYPES.map((kind) => `<button class="lab-stat" data-lab-kind="${kind}"><small>${KINDS[kind]}</small><strong>${state.duties.filter((d) => d.kind === kind && d.active).length}</strong><span>업무 보기 →</span></button>`).join('')
     const gap = state.duties.filter((d) => d.active && d.kind !== 'group' && Array.from({ length: d.slots }, (_, i) => !assigned(d, roleOf(d), i + 1)).some(Boolean)).slice(0, 12)
     return `<div class="lab-metrics"><div class="lab-stat"><small>등록 인원</small><strong>${state.people.length}</strong><span>업무 보유 ${assignedPeople}명</span></div><div class="lab-stat"><small>미배정 자리</small><strong>${gapCount()}</strong><span>초안 확인 필요</span></div><div class="lab-stat"><small>자격·재직 확인</small><strong>${issues().length}</strong><span>재배정 검토</span></div></div>
       <div class="lab-kind-grid">${counts}</div>${admin ? `<div class="lab-panel lab-annual-actions"><div><h2>연간 배정 도구</h2><p>추천안을 먼저 확인하고 관리자 확정 후 저장합니다. 기기 부 담당은 전년과 다른 장비를 우선 배정합니다.</p></div><div><button class="secondary" data-lab-propose="fill">${state.year} 빈자리 자동 채우기</button>${!state.years.some((y) => y.year === state.year + 1) ? `<button class="primary" data-lab-propose="rotate">${state.year + 1} 전체 로테이션 미리보기</button>` : ''}</div></div>` : ''}<div class="lab-columns"><div class="lab-panel"><h2>검토할 빈자리</h2><p>엑셀 초안의 추천은 확정 배정이 아닙니다. 필요 인원과 적격성을 확인해 주세요.</p>${gap.length ? gap.map((d) => `<div class="lab-line"><span>${esc(d.code)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${Array.from({ length: d.slots }, (_, i) => i + 1).find((i) => !assigned(d, roleOf(d), i))}">배정</button></div>`).join('') : '<p>빈자리가 없습니다.</p>'}</div>
-      <div class="lab-panel"><h2>인원 변동 확인</h2><p>퇴사·휴직 또는 자격 변경 후 남아 있는 배정을 확인합니다.</p>${issues().slice(0, 12).map((a) => { const d = dutiesById().get(a.duty_id); return `<div class="lab-line"><span>${esc(name(a.person_id))} · ${esc(d.code)} ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button></div>` }).join('') || '<p>확인이 필요한 담당자가 없습니다.</p>'}</div></div>`
+      <div class="lab-panel"><h2>인원 변동 확인</h2><p>배정이 아직 남은 삭제·휴직 인원과 소속·자격 불일치를 표시합니다. 해당 업무를 이관하면 목록에서 사라집니다.</p>${issues().slice(0, 12).map((a) => { const d = dutiesById().get(a.duty_id); return `<div class="lab-line"><span>${esc(name(a.person_id))} · ${esc(d.code)} ${esc(d.title)}<small> · ${esc(issueReason(a))}</small></span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button></div>` }).join('') || '<p>확인이 필요한 담당자가 없습니다.</p>'}</div></div>`
   }
   function dutyRow(d) {
     const role = roleOf(d)
@@ -162,8 +167,14 @@ export function createLabManagement(supabase, currentProfile) {
       .sort((x, y) => workload(y.from.id) - workload(x.from.id) || x.d.code.localeCompare(y.d.code))
   }
   function peopleView() {
-    const p = state.people.find((item) => item.id === state.personId) || state.people[0]
     const all = state.people.filter((x) => state.showHidden || !x.is_hidden)
+    const personGroup = (person) => /SME|팀장|부서장|관리자|코디네이터/.test(person.job_role) ? 'manager'
+      : /시험자/.test(person.job_role) ? 'tester' : 'other'
+    const visible = all.filter((x) => state.personFilter === 'all' || personGroup(x) === state.personFilter)
+    const p = visible.find((item) => item.id === state.personId) || visible[0]
+    state.personId = p?.id || ''
+    const selectedVisible = visible.filter((x) => !x.is_hidden)
+    const allVisibleSelected = selectedVisible.length > 0 && selectedVisible.every((x) => state.selectedPersonIds.has(x.id))
     const recommended = admin && p ? suggestions(p) : []
     const recommendedByKind = TYPES.map((kind) => ({ kind, total: recommended.filter(({ d }) => d.kind === kind).length,
       items: recommended.filter(({ d }) => d.kind === kind).slice(0, 10) })).filter(({ total }) => total)
@@ -175,8 +186,10 @@ export function createLabManagement(supabase, currentProfile) {
           : recommended.length ? '참여 허용·Level·소속 조건을 확인한 후보입니다. 이관 검토를 눌러 변경 사유를 입력하고 확정하면 실제 업무가 이동합니다.'
             : '추천 가능한 업무가 없습니다. 참여 허용, Level, 소속을 확인하거나 전체 배정표에서 직접 배정해 주세요.'
     return `<div class="lab-columns lab-person-layout"><section class="lab-panel"><div class="lab-section-head"><h2>인원마스터</h2>${admin ? '<button class="primary" data-lab-add-person>+ 인원 추가</button>' : ''}</div><p>일일·기기 부·조별 참여 허용과 Level을 관리합니다. 인사 변동 시 배정표에서 이관을 확정하세요.</p>
+      <div class="lab-person-filters">${[['tester','시험자'],['manager','관리자·SME'],['other','기타'],['all','전체']].map(([key, label]) => `<button type="button" class="secondary ${state.personFilter === key ? 'active' : ''}" data-lab-person-filter="${key}">${label} ${key === 'all' ? all.length : all.filter((x) => personGroup(x) === key).length}</button>`).join('')}</div>
       <label class="lab-check"><input id="labShowHidden" type="checkbox" ${state.showHidden ? 'checked' : ''} /> 삭제·숨김 인원 표시</label>
-      <div class="lab-people-list">${all.map((x) => `<button class="lab-person-choice ${p?.id === x.id ? 'active' : ''}" data-lab-person="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.team)} · ${esc(x.employment)}</span><em>${workload(x.id)}건</em></button>`).join('')}</div></section>
+      ${admin ? `<div class="lab-bulk-actions"><label class="lab-check"><input id="labSelectAllPeople" type="checkbox" ${allVisibleSelected ? 'checked' : ''} ${selectedVisible.length ? '' : 'disabled'} /> 현재 목록 전체 선택</label><button type="button" class="danger" data-lab-delete-selected ${state.selectedPersonIds.size ? '' : 'disabled'}>선택 삭제 (${state.selectedPersonIds.size})</button></div>` : ''}
+      <div class="lab-people-list">${visible.map((x) => `<div class="lab-person-row">${admin ? `<input type="checkbox" data-lab-select-person="${x.id}" aria-label="${esc(x.name)} 선택" ${state.selectedPersonIds.has(x.id) ? 'checked' : ''} ${x.is_hidden ? 'disabled' : ''} />` : ''}<button type="button" class="lab-person-choice ${p?.id === x.id ? 'active' : ''}" data-lab-person="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.team)} · ${esc(x.employment)}${x.is_hidden ? ' · 숨김' : ''}</span><em>${workload(x.id)}건</em></button></div>`).join('') || '<p>이 구분에 표시할 인원이 없습니다.</p>'}</div></section>
       <section class="lab-panel">${p ? `<div class="lab-section-head"><h2>${esc(p.name)} · 배정 현황</h2><span>${workload(p.id)}건</span></div>
       ${admin ? `<form id="labPersonForm" class="lab-person-form"><label>이름<input name="name" maxlength="60" required value="${esc(p.name)}" /></label><label>소속<select name="team" required><option value="">소속 선택</option>${[...new Set(['품질관리부','제품분석1팀','제품분석2팀','제품분석3팀','원자재분석팀','미생물시험팀','컴플라이언스팀',...state.people.map((x) => x.team).filter(Boolean)])].map((team) => `<option value="${esc(team)}" ${p.team === team ? 'selected' : ''}>${esc(team)}</option>`).join('')}</select></label><label>역할<input name="job_role" maxlength="100" value="${esc(p.job_role)}" /></label><label>Level<select name="level">${['','1','2','3','4'].map((v) => `<option value="${v}" ${String(p.level ?? '') === v ? 'selected' : ''}>${v || '미정'}</option>`).join('')}</select></label>
       <label>상태<select name="employment">${['재직','휴직','퇴사','전배','입사예정'].map((v) => `<option ${p.employment === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label>입사일<input name="hire_date" type="date" value="${esc(p.hire_date)}" /><small>신규 등록일이 기본값 · 실제 입사일로 수정 가능</small></label>
@@ -184,7 +197,7 @@ export function createLabManagement(supabase, currentProfile) {
       <label class="lab-check"><input name="daily_allowed" type="checkbox" ${p.daily_allowed ? 'checked' : ''} />일일 참여 허용</label><label class="lab-check"><input name="equipment_allowed" type="checkbox" ${p.equipment_allowed ? 'checked' : ''} />기기 부 참여 허용</label><label class="lab-check"><input name="group_allowed" type="checkbox" ${p.group_allowed ? 'checked' : ''} />조별 참여 허용</label>
       <label class="lab-check"><input name="recommendation_excluded" type="checkbox" ${p.recommendation_excluded ?? p.job_role.includes('지원업무') ? 'checked' : ''} />일반 이관·로테이션 추천에서 제외</label>
       <label class="lab-wide">메모<textarea name="notes">${esc(p.notes)}</textarea></label><div class="lab-person-buttons"><button class="primary" type="submit">인원 정보 저장</button><button class="danger" type="button" data-lab-delete-person="${p.id}">${p.is_hidden ? '인원 복원' : '인원 삭제'}</button></div></form>` : ''}
-      ${personDetail(p)}${admin ? `<div class="lab-recommendations"><h3>신규 인원 업무 추천 · ${shownCount}건 표시${recommended.length > shownCount ? ` / 전체 후보 ${recommended.length}건` : ''}</h3><p>${recommendationHelp}${recommended.length ? ' 업무 종류별 최대 10건씩 표시합니다.' : ''}</p>${recommended.length ? `<div class="lab-recommendation-list">${recommendedByKind.map(({ kind, total, items }) => `<h4>${KINDS[kind]} · ${items.length}건${total > items.length ? ` / 전체 ${total}건` : ''}</h4>${items.map(({ a, d, from }) => `<div class="lab-line"><span>${esc(from.name)} → ${esc(p.name)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}" data-lab-target="${p.id}">이관 검토</button></div>`).join('')}`).join('')}</div>` : ''}</div>` : ''}` : '<p>등록된 인원이 없습니다.</p>'}</section></div>`
+      ${personDetail(p)}${admin ? `<div class="lab-recommendations"><h3>신규 인원 업무 추천 · ${shownCount}건 표시${recommended.length > shownCount ? ` / 전체 후보 ${recommended.length}건` : ''}</h3><p>${recommendationHelp}${recommended.length ? ' 업무 종류별 최대 10건씩 표시합니다.' : ''}</p>${recommended.length ? `<div class="lab-recommendation-list">${recommendedByKind.map(({ kind, total, items }) => `<h4>${KINDS[kind]} · ${items.length}건${total > items.length ? ` / 전체 ${total}건` : ''}</h4>${items.map(({ a, d, from }) => `<div class="lab-line"><span>${esc(from.name)} → ${esc(p.name)} · ${esc(d.title)}</span><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}" data-lab-target="${p.id}">이관 검토</button></div>`).join('')}`).join('')}</div>` : ''}</div>` : ''}` : '<p>이 구분에 표시할 인원이 없습니다.</p>'}</section></div>`
   }
   function historyView() {
     return `<section class="lab-panel"><h2>${state.year}년 변경이력</h2><p>2027년 초기 배정은 이력에 넣지 않았습니다. 연간 로테이션 및 이후 변경은 원담당자, 새 담당자, 적용일, 사유를 함께 표시합니다.</p><div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>기록 시각</th><th>적용일</th><th>업무</th><th>원담당 → 새담당</th><th>변경 사유</th></tr></thead><tbody>${state.events.map((e) => { const d = dutiesById().get(e.duty_id); return `<tr><td>${esc(new Date(e.changed_at).toLocaleString('ko-KR'))}</td><td>${esc(e.effective_date)}</td><td>${esc(d?.code)} · ${esc(d?.title)}</td><td><b>${esc(name(e.from_person_id))} → ${esc(name(e.to_person_id))}</b></td><td>${esc(e.reason)}</td></tr>` }).join('') || '<tr><td colspan="5">아직 변경이력이 없습니다.</td></tr>'}</tbody></table></div></section>`
@@ -356,6 +369,18 @@ export function createLabManagement(supabase, currentProfile) {
     const { data, error } = await supabase.from('lab_people').insert({ name: personName, employment: '재직', job_role: '시험자', hire_date: today(), join_month: today().slice(0, 7) }).select('id').single()
     if (error) return alert(`인원을 추가하지 못했습니다: ${error.message}`)
     state.personId = data.id
+    state.personFilter = 'tester'
+    await load()
+  }
+  async function deleteSelectedPeople() {
+    const selected = state.people.filter((p) => state.selectedPersonIds.has(p.id) && !p.is_hidden)
+    if (!selected.length) return
+    if (!confirm(`${selected.length}명을 인원 목록에서 삭제하시겠습니까? 배정·변경 이력은 보존하며, 해당 인원이 맡던 업무는 인원 변동 확인에 남습니다.`)) return
+    const button = root.querySelector('[data-lab-delete-selected]'); button.disabled = true
+    const { error } = await supabase.from('lab_people').update({ is_hidden: true, employment: '퇴사' }).in('id', selected.map((p) => p.id))
+    if (error) { button.disabled = false; return alert(`선택 인원을 삭제하지 못했습니다: ${error.message}`) }
+    state.selectedPersonIds.clear()
+    state.personId = ''
     await load()
   }
   async function deletePerson() {
@@ -392,6 +417,26 @@ export function createLabManagement(supabase, currentProfile) {
     root.querySelectorAll('[data-lab-kind]').forEach((b) => { b.onclick = () => { state.kind = b.dataset.labKind; state.tab = 'duties'; render() } })
     root.querySelectorAll('[data-lab-open]').forEach((b) => { b.onclick = () => openAssignment(b) })
     root.querySelectorAll('[data-lab-person]').forEach((b) => { b.onclick = () => { state.personId = b.dataset.labPerson; render() } })
+    root.querySelectorAll('[data-lab-person-filter]').forEach((b) => { b.onclick = () => { state.personFilter = b.dataset.labPersonFilter; state.personId = ''; state.selectedPersonIds.clear(); render() } })
+    root.querySelectorAll('[data-lab-select-person]').forEach((box) => { box.onchange = () => {
+      if (box.checked) state.selectedPersonIds.add(box.dataset.labSelectPerson)
+      else state.selectedPersonIds.delete(box.dataset.labSelectPerson)
+      const button = root.querySelector('[data-lab-delete-selected]')
+      button.disabled = !state.selectedPersonIds.size
+      button.textContent = `선택 삭제 (${state.selectedPersonIds.size})`
+      root.querySelector('#labSelectAllPeople').checked = [...root.querySelectorAll('[data-lab-select-person]:not(:disabled)')].every((item) => item.checked)
+    } })
+    root.querySelector('#labSelectAllPeople')?.addEventListener('change', (event) => {
+      root.querySelectorAll('[data-lab-select-person]:not(:disabled)').forEach((box) => {
+        box.checked = event.target.checked
+        if (box.checked) state.selectedPersonIds.add(box.dataset.labSelectPerson)
+        else state.selectedPersonIds.delete(box.dataset.labSelectPerson)
+      })
+      const button = root.querySelector('[data-lab-delete-selected]')
+      button.disabled = !state.selectedPersonIds.size
+      button.textContent = `선택 삭제 (${state.selectedPersonIds.size})`
+    })
+    root.querySelector('[data-lab-delete-selected]')?.addEventListener('click', deleteSelectedPeople)
     const kind = root.querySelector('#labKind'), search = root.querySelector('#labSearch')
     if (kind) kind.onchange = () => { state.kind = kind.value; render() }
     if (search) search.oninput = () => { state.search = search.value; const pos = search.selectionStart; render(); root.querySelector('#labSearch').focus(); root.querySelector('#labSearch').setSelectionRange(pos, pos) }
