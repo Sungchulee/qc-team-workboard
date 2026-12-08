@@ -131,6 +131,7 @@
   .lab-print-equipment th:nth-child(1) { width: 9%; } .lab-print-equipment th:nth-child(2) { width: 14%; }
   .lab-print-equipment th:nth-child(3) { width: 27%; } .lab-print-equipment th:nth-child(4) { width: 22%; }
   .lab-print-equipment th:nth-child(5) { width: 28%; }
+  .lab-print-area td { background: #dbeafe !important; font-weight: 700; font-size: 8pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .lab-sme-print-page th:nth-child(1) { width: 24%; } .lab-sme-print-page th:nth-child(2) { width: 18%; } .lab-sme-print-page th:nth-child(3) { width: 58%; }
   .lab-sme-print-page td { font-size: 10pt; line-height: 1.35; white-space: pre-wrap; padding: 3mm; }
   .lab-print-page footer { font-size: 7pt; margin-top: 2mm; }

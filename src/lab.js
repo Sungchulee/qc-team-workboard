@@ -334,7 +334,7 @@ export function createLabManagement(supabase, currentProfile) {
     state.showArchivedHistory = false
     await load()
   }
-  const page = (heading, rows) => `<section class="lab-print-page ${rows[0]?.kind === 'equipment' ? 'lab-print-equipment' : ''}"><h2>Q-Flow · ${state.year} ${heading}${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · 담당 변경 시 사이트의 변경이력 확인${rows.some((d) => d.kind === 'equipment') ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}${rows.some((d) => d.kind === 'daily') ? ' · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)' : ''}</p><table><thead><tr><th>ID</th><th>구역</th><th>업무</th><th>담당</th><th>주기</th></tr></thead><tbody>${rows.map((d) => `<tr><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td>${esc(d.title)}</td><td>${d.kind === 'equipment' ? `정 ${esc(name(assigned(d, 'primary')?.person_id))} / 부 ` : ''}${Array.from({ length: d.slots }, (_, i) => esc(name(assigned(d, roleOf(d), i + 1)?.person_id))).join(' · ')}</td><td>${esc(dutyFrequency(d))}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 담당자 및 자격 확인'}</footer></section>`
+  const page = (heading, rows) => `<section class="lab-print-page ${rows.some((d) => d.kind === 'equipment') ? 'lab-print-equipment' : ''}"><h2>Q-Flow · ${state.year} ${esc(heading)}${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · 담당 변경 시 사이트의 변경이력 확인${rows.some((d) => d.kind === 'equipment') ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}${rows.some((d) => d.kind === 'daily') ? ' · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)' : ''}</p><table><thead><tr><th>ID</th><th>구역</th><th>업무</th><th>담당</th><th>주기</th></tr></thead><tbody>${rows.map((d) => d.areaHeader ? `<tr class="lab-print-area"><td colspan="5">${esc(d.areaHeader)}${d.continued ? ' (계속)' : ''}</td></tr>` : `<tr><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td>${esc(d.title)}</td><td>${d.kind === 'equipment' ? `정 ${esc(name(assigned(d, 'primary')?.person_id))} / 부 ` : ''}${Array.from({ length: d.slots }, (_, i) => esc(name(assigned(d, roleOf(d), i + 1)?.person_id))).join(' · ')}</td><td>${esc(dutyFrequency(d))}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 담당자 및 자격 확인'}</footer></section>`
   function printPersonCards() {
     return state.people.filter(isAvailable)
       .sort((a, b) => a.name.localeCompare(b.name, 'ko-KR') || String(a.source_code || '').localeCompare(String(b.source_code || '')))
@@ -353,9 +353,27 @@ export function createLabManagement(supabase, currentProfile) {
       ? `<section class="lab-print-page lab-sme-print-page"><h2>Q-Flow · ${state.year} 실별 SME 정 담당 및 수행 업무${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 · 출력일 ${esc(today())} · 기기별 정 담당 배정과 별도</p><table><thead><tr><th>담당 실·구역</th><th>SME 정 담당</th><th>담당 업무 요약</th></tr></thead><tbody>${smeRows.map((row) => `<tr><td>${esc(row.room_name)}</td><td>${esc(row.sme_name || '미지정')}</td><td>${esc(row.responsibilities || '미작성')}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 확인'}</footer></section>` : ''
     const dutyPages = TYPES.flatMap((kind) => {
       const items = state.duties.filter((d) => d.active && d.kind === kind)
-        .sort((a, b) => a.title.localeCompare(b.title, 'ko-KR', { numeric: true })
-          || a.area.localeCompare(b.area, 'ko-KR') || a.code.localeCompare(b.code))
-      return Array.from({ length: Math.ceil(items.length / 42) }, (_, i) => page(`${KINDS[kind]} 배정표 (${i + 1}/${Math.ceil(items.length / 42)})`, items.slice(i * 42, i * 42 + 42)))
+      const groups = new Map()
+      for (const duty of items) {
+        const area = duty.area?.trim() || '구역 미지정'
+        if (!groups.has(area)) groups.set(area, [])
+        groups.get(area).push(duty)
+      }
+      const pages = []
+      let rows = []
+      const finishPage = () => { if (rows.length) { pages.push(rows); rows = [] } }
+      for (const [area, duties] of [...groups].sort(([a], [b]) => a.localeCompare(b, 'ko-KR', { numeric: true }))) {
+        duties.sort((a, b) => a.title.localeCompare(b.title, 'ko-KR', { numeric: true }) || a.code.localeCompare(b.code))
+        for (let offset = 0; offset < duties.length;) {
+          if (rows.length >= 41 || (offset === 0 && duties.length < 42 && duties.length + 1 > 42 - rows.length)) finishPage()
+          const count = Math.min(duties.length - offset, 41 - rows.length)
+          rows.push({ areaHeader: area, continued: offset > 0 }, ...duties.slice(offset, offset + count))
+          offset += count
+          if (offset < duties.length) finishPage()
+        }
+      }
+      finishPage()
+      return pages.map((rows, i) => page(`${KINDS[kind]} 배정표 · 구역별 (${i + 1}/${pages.length})`, rows))
     }).join('')
     const cards = printPersonCards()
     const personPages = Array.from({ length: Math.ceil(cards.length / 12) }, (_, i) => `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 12)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p><div class="lab-print-people">${cards.slice(i * 12, i * 12 + 12).join('')}</div></section>`).join('')
