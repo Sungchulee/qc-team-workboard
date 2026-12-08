@@ -23,16 +23,28 @@ export function createLabManagement(supabase, currentProfile) {
   const name = (id) => peopleById().get(id)?.name || '미배정'
   const roleOf = (d) => d.kind === 'equipment' ? 'deputy' : d.kind === 'group' ? 'member' : 'primary'
   const assigned = (d, role, slot = 1) => state.assignments.find((a) => a.duty_id === d.id && a.assignment_role === role && a.slot === slot)
-  const workload = (id) => state.assignments.filter((a) => a.person_id === id && state.duties.some((d) => d.id === a.duty_id && d.active && d.kind !== 'group' && !(d.kind === 'equipment' && a.assignment_role === 'primary'))).length
+  const dutyWeight = (d) => Number(d?.weight ?? 1)
+  const scoreText = (value) => Number(value.toFixed(2)).toLocaleString('ko-KR', { maximumFractionDigits: 2 })
+  const personMetrics = (id) => state.assignments.reduce((result, a) => {
+    const d = state.duties.find((item) => item.id === a.duty_id && item.active)
+    if (a.person_id === id && d) { result.count++; result.score += dutyWeight(d) }
+    return result
+  }, { count: 0, score: 0 })
+  const workload = (id) => state.assignments.reduce((score, a) => {
+    const d = state.duties.find((item) => item.id === a.duty_id && item.active)
+    return score + (a.person_id === id && d && d.kind !== 'group' && !(d.kind === 'equipment' && a.assignment_role === 'primary') ? dutyWeight(d) : 0)
+  }, 0)
   const isAvailable = (p) => p.employment === '재직' && !p.is_hidden
   const isSME = (p) => p.job_role.includes('SME')
   const isCompliance = (p) => p.team.includes('컴플라이언스')
   const isMicro = (p) => p.team.includes('미생물')
   const isMicroDuty = (d) => ['daily', 'equipment'].includes(d.kind) && d.area.includes('미생물')
     && d.allowed_teams.split(',').some((team) => team.includes('미생물'))
-  const minimumLevel = (d) => Math.max(d.kind === 'equipment' || (d.kind === 'pipette' && d.category === '일반QC') ? 3 : 1, Number(d.min_level) || 1)
+  const minimumLevel = (d) => d.min_level == null ? null : Number(d.min_level)
   const meetsLevel = (p, d, role) => (d.kind === 'equipment' && role === 'primary')
-    || (d.kind === 'pipette' && d.category !== '일반QC') || (Number(p.level) || 0) >= minimumLevel(d)
+    || (d.kind === 'pipette' && d.category !== '일반QC')
+    || ((d.kind !== 'pipette' || d.category !== '일반QC' || (Number(p.level) || 0) >= 3)
+      && (minimumLevel(d) === null || (Number(p.level) || 0) >= minimumLevel(d)))
   const teamAllowed = (p, d, role) => {
     if (!d.allowed_teams || (d.kind === 'equipment' && role === 'primary' && !isMicroDuty(d))) return true
     return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
@@ -48,8 +60,8 @@ export function createLabManagement(supabase, currentProfile) {
     if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id && (a.slot !== slot || a.assignment_role !== role))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
-      if (isMicroDuty(d)) return p.equipment_allowed && p.level >= Math.max(3, d.min_level)
-      return p.equipment_allowed && p.level >= Math.max(3, d.min_level) && !isCompliance(p) && !isMicro(p) && !isSME(p)
+      if (isMicroDuty(d)) return p.equipment_allowed
+      return p.equipment_allowed && !isCompliance(p) && !isMicro(p) && !isSME(p)
     }
     if (d.kind === 'daily') {
       if (isCompliance(p)) return d.area.includes('3층') && d.area.includes('사무실') && d.category.includes('청소')
@@ -143,8 +155,8 @@ export function createLabManagement(supabase, currentProfile) {
     if (!isAvailable(p)) return p.is_hidden ? '삭제·숨김 인원에게 배정됨' : `${p.employment} 인원에게 배정됨`
     if (!teamAllowed(p, d, a.assignment_role)) return '업무 대상 소속과 불일치'
     if (['daily', 'equipment'].includes(d.kind) && isMicro(p) !== isMicroDuty(d)) return '미생물실 전용·일반 QC 업무 구분 확인'
-    if (!meetsLevel(p, d, a.assignment_role)) return `Level ${p.level ?? 0} · 최소 Level ${minimumLevel(d)} 미달`
-    if (d.kind === 'equipment' && a.assignment_role === 'deputy' && (p.level < 3 || !p.equipment_allowed)) return '기기 부 담당 Level·참여 허용 확인'
+    if (!meetsLevel(p, d, a.assignment_role)) return `Level ${p.level ?? '미정'} · 최소 Level ${minimumLevel(d) ?? 3} 미달`
+    if (d.kind === 'equipment' && a.assignment_role === 'deputy' && !p.equipment_allowed) return '기기 부 담당 참여 허용 확인'
     return ''
   }
   const issues = () => state.assignments.filter((a) => issueReason(a))
@@ -160,7 +172,7 @@ export function createLabManagement(supabase, currentProfile) {
     const role = roleOf(d)
     const cell = (r, slot) => { const a = assigned(d, r, slot); const p = a && peopleById().get(a.person_id)
       return `<span class="lab-assignee ${p && !isAvailable(p) ? 'lab-invalid' : ''}">${p ? esc(p.name) : '<em>미배정</em>'}</span>${admin ? `<button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${slot}" data-lab-role="${r}">${a ? '변경' : '배정'}</button>` : ''}` }
-    return `<tr class="${d.active ? '' : 'lab-disabled'}"><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td><b>${esc(d.title)}</b><small>${esc(d.category)}${d.detail ? ` · ${esc(d.detail)}` : ''}</small></td>
+    return `<tr class="${d.active ? '' : 'lab-disabled'}"><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td><b>${esc(d.title)}</b><small>가중치 ${scoreText(dutyWeight(d))}점 · ${esc(d.category)}${d.detail ? ` · ${esc(d.detail)}` : ''}</small></td>
       <td>${esc(d.frequency)}${admin ? `<button class="lab-edit" data-lab-edit-duty="${d.id}">업무 수정</button>` : ''}</td><td>${d.kind === 'equipment' ? `<div class="lab-assignment">정 ${cell('primary', 1)}</div>` : ''}
       ${Array.from({ length: d.slots }, (_, i) => `<div class="lab-assignment">${d.kind === 'equipment' ? '부 ' : d.slots > 1 ? `${i + 1} ` : ''}${cell(role, i + 1)}</div>`).join('')}</td></tr>`
   }
@@ -182,8 +194,9 @@ export function createLabManagement(supabase, currentProfile) {
   }
   function personDetail(p) {
     const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter((x) => x.d && x.d.active)
-    return `<div class="lab-person-detail"><h3>${esc(p.name)} <small>${esc(p.team)} · ${esc(roleCategory(p.job_role))} · Level ${p.level ?? '—'} · ${esc(p.employment)}</small></h3>
-      ${TYPES.map((kind) => { const selected = items.filter((x) => x.d.kind === kind); return `<div><b>${KINDS[kind]} (${selected.length})</b><ul>${selected.map(({ d, a }) => `<li>${esc(d.title)} <small>${esc(d.code)}${a.assignment_role === 'deputy' ? ' · 부' : a.assignment_role === 'primary' && kind === 'equipment' ? ' · 정' : ''}</small>${admin ? ` <button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</li>`).join('') || '<li class="lab-muted">해당 업무 없음</li>'}</ul></div>` }).join('')}</div>`
+    const metrics = personMetrics(p.id)
+    return `<div class="lab-person-detail"><h3>${esc(p.name)} <small>${esc(p.team)} · ${esc(roleCategory(p.job_role))} · Level ${p.level ?? '—'} · ${esc(p.employment)} · ${metrics.count}건 · ${scoreText(metrics.score)}점</small></h3>
+      ${TYPES.map((kind) => { const selected = items.filter((x) => x.d.kind === kind); return `<div><b>${KINDS[kind]} (${selected.length}건 · ${scoreText(selected.reduce((n, x) => n + dutyWeight(x.d), 0))}점)</b><ul>${selected.map(({ d, a }) => `<li>${esc(d.title)} <small>${esc(d.code)} · ${scoreText(dutyWeight(d))}점${a.assignment_role === 'deputy' ? ' · 부' : a.assignment_role === 'primary' && kind === 'equipment' ? ' · 정' : ''}</small>${admin ? ` <button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</li>`).join('') || '<li class="lab-muted">해당 업무 없음</li>'}</ul></div>` }).join('')}</div>`
   }
   function suggestions(p) {
     const excluded = (person) => person.recommendation_excluded ?? person.job_role.includes('지원업무')
@@ -217,8 +230,8 @@ export function createLabManagement(supabase, currentProfile) {
       <div class="lab-person-filters"><label>역할별 보기 <select id="labRoleFilter">${[['시험자','시험자'],['SME/중간관리자','SME/중간관리자'],['팀장','팀장'],['부서장','부서장'],['managers','관리자 전체'],['all','전체']].map(([key, label]) => `<option value="${key}" ${state.personFilter === key ? 'selected' : ''}>${label} (${key === 'all' ? all.length : all.filter((x) => key === 'managers' ? roleCategory(x.job_role) !== '시험자' : roleCategory(x.job_role) === key).length})</option>`).join('')}</select></label></div>
       <label class="lab-check"><input id="labShowHidden" type="checkbox" ${state.showHidden ? 'checked' : ''} /> 삭제·숨김 인원 표시</label>
       ${admin ? `<div class="lab-bulk-actions"><label class="lab-check"><input id="labSelectAllPeople" type="checkbox" ${allVisibleSelected ? 'checked' : ''} ${selectedVisible.length ? '' : 'disabled'} /> 현재 목록 전체 선택</label><button type="button" class="danger" data-lab-delete-selected ${state.selectedPersonIds.size ? '' : 'disabled'}>선택 삭제 (${state.selectedPersonIds.size})</button></div>` : ''}
-      <div class="lab-people-list">${visible.map((x) => `<div class="lab-person-row">${admin ? `<input type="checkbox" data-lab-select-person="${x.id}" aria-label="${esc(x.name)} 선택" ${state.selectedPersonIds.has(x.id) ? 'checked' : ''} ${x.is_hidden ? 'disabled' : ''} />` : ''}<button type="button" class="lab-person-choice ${p?.id === x.id ? 'active' : ''}" data-lab-person="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.team)} · ${esc(x.employment)}${x.is_hidden ? ' · 숨김' : ''}</span><em>${workload(x.id)}건</em></button></div>`).join('') || '<p>이 구분에 표시할 인원이 없습니다.</p>'}</div></section>
-      <section class="lab-panel">${p ? `<div class="lab-section-head"><h2>${esc(p.name)} · 배정 현황</h2><span>${workload(p.id)}건</span></div>
+      <div class="lab-people-list">${visible.map((x) => { const m = personMetrics(x.id); return `<div class="lab-person-row">${admin ? `<input type="checkbox" data-lab-select-person="${x.id}" aria-label="${esc(x.name)} 선택" ${state.selectedPersonIds.has(x.id) ? 'checked' : ''} ${x.is_hidden ? 'disabled' : ''} />` : ''}<button type="button" class="lab-person-choice ${p?.id === x.id ? 'active' : ''}" data-lab-person="${x.id}"><b>${esc(x.name)}</b><span>${esc(x.team)} · ${esc(x.employment)}${x.is_hidden ? ' · 숨김' : ''}</span><em>${m.count}건 · ${scoreText(m.score)}점</em></button></div>` }).join('') || '<p>이 구분에 표시할 인원이 없습니다.</p>'}</div></section>
+      <section class="lab-panel">${p ? `<div class="lab-section-head"><h2>${esc(p.name)} · 배정 현황</h2><span>${personMetrics(p.id).count}건 · ${scoreText(personMetrics(p.id).score)}점</span></div>
       ${admin ? `<form id="labPersonForm" class="lab-person-form"><label>이름<input name="name" maxlength="60" required value="${esc(p.name)}" /></label><label>소속<select name="team" required><option value="">소속 선택</option>${[...new Set([...PERSON_TEAMS,...state.people.map((x) => x.team).filter(Boolean)])].map((team) => `<option value="${esc(team)}" ${p.team === team ? 'selected' : ''}>${esc(team)}</option>`).join('')}</select></label><label>역할<select name="job_role" required>${ROLES.map((role) => `<option value="${role}" ${roleCategory(p.job_role) === role ? 'selected' : ''}>${role}</option>`).join('')}</select></label><label>Level<select name="level">${['','1','2','3','4'].map((v) => `<option value="${v}" ${String(p.level ?? '') === v ? 'selected' : ''}>${v || '미정'}</option>`).join('')}</select></label>
       <label>상태<select name="employment">${['재직','휴직','퇴사','전배','입사예정'].map((v) => `<option ${p.employment === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label>입사일<input name="hire_date" type="date" value="${esc(p.hire_date)}" /><small>신규 등록일이 기본값 · 실제 입사일로 수정 가능</small></label>
       <label>입사연월 (기존 자료)<input name="join_month" pattern="[0-9]{4}-[0-9]{2}" placeholder="YYYY-MM" value="${esc(p.join_month)}" /></label>
@@ -236,7 +249,7 @@ export function createLabManagement(supabase, currentProfile) {
       const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter(({ d }) => d?.active)
         .sort((a, b) => TYPES.indexOf(a.d.kind) - TYPES.indexOf(b.d.kind) || a.d.code.localeCompare(b.d.code))
       const total = Math.max(1, Math.ceil(items.length / 30))
-      return Array.from({ length: total }, (_, i) => `<div class="lab-print-person"><h3>${esc(p.name)} ${total > 1 ? `(${i + 1}/${total})` : ''}<small>${esc(p.team)} · ${esc(p.employment)} · ${items.length}건</small></h3>
+      return Array.from({ length: total }, (_, i) => `<div class="lab-print-person"><h3>${esc(p.name)} ${total > 1 ? `(${i + 1}/${total})` : ''}<small>${esc(p.team)} · ${esc(p.employment)} · ${items.length}건 · ${scoreText(items.reduce((sum, x) => sum + dutyWeight(x.d), 0))}점</small></h3>
         <ul>${items.slice(i * 30, i * 30 + 30).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>${esc(d.code)}</small></li>`).join('') || '<li>배정된 업무 없음</li>'}</ul></div>`)
     })
   }
@@ -261,8 +274,9 @@ export function createLabManagement(supabase, currentProfile) {
       <label>업무명<input name="title" maxlength="200" required /></label><label>구역<input name="area" maxlength="100" placeholder="예: 2층 이화학시험실" /></label>
       <label>세부 분류<input name="category" maxlength="80" placeholder="청소/정리, 기기점검, 일반QC 등" /></label>
       <label>수행 주기<input name="frequency" maxlength="100" placeholder="매일 아침 / 월 1회" /></label>
+      <label>가중치 (점)<input name="weight" type="number" min="0" max="100" step="0.01" required value="1" /><small>기존 업무는 기본 1점이며, 변경하면 담당자 합계에 즉시 반영됩니다.</small></label>
       <label>필요 인원<input name="slots" type="number" min="1" max="30" required value="1" /></label>
-      <label>업무 최소 Level<select name="min_level"><option value="">미정</option>${[1,2,3,4].map((level) => `<option value="${level}">Level ${level}</option>`).join('')}</select><small>미정이면 업무별 추가 기준이 없습니다. 기기 부 담당은 공통 기준 Level 3이 적용됩니다.</small></label>
+      <label>업무 최소 Level<select name="min_level"><option value="">미정</option>${[1,2,3,4].map((level) => `<option value="${level}">Level ${level}</option>`).join('')}</select><small>미정이면 Level이 미정인 시험자도 후보에 포함됩니다. 숫자를 선택하면 해당 Level 미만은 제외됩니다.</small></label>
       <div class="lab-team-picker"><span>대상 소속 (여러 팀 선택 가능)</span><details><summary>소속 선택</summary><div>${DUTY_TEAMS.map(([value, label]) => `<label><input type="checkbox" name="allowed_teams" value="${esc(value)}" />${esc(label)}</label>`).join('')}<div id="labLegacyTeams"></div></div></details><small>미생물실 아침·일일/기기 업무는 구역에 ‘미생물’을 입력하고 미생물분석팀만 선택해 주세요. 일반 QC 아침·일일/기기 업무는 미생물팀을 배정할 수 없습니다.</small></div>
       <label>상세 내용<textarea name="detail" maxlength="2000"></textarea></label>
       <label class="lab-check"><input name="fixed_only" type="checkbox" /> 지정 고정업무 (일반 자동 추천 제외)</label>
@@ -309,7 +323,7 @@ export function createLabManagement(supabase, currentProfile) {
     form.reset()
     form.elements.id.value = d?.id || ''
     dialog.querySelector('#labDutyHeading').textContent = d ? '부업무 수정' : '부업무 등록'
-    for (const key of ['code','kind','title','area','category','frequency','slots','min_level','detail']) {
+    for (const key of ['code','kind','title','area','category','frequency','slots','min_level','weight','detail']) {
       if (d) form.elements[key].value = d[key] ?? ''
     }
     const selectedTeams = new Set((d?.allowed_teams || '').split(',').map((team) => team.trim()))
@@ -331,9 +345,11 @@ export function createLabManagement(supabase, currentProfile) {
     const payload = Object.fromEntries(['title','area','category','frequency','detail'].map((k) => [k, String(data.get(k) || '').trim()]))
     payload.allowed_teams = data.getAll('allowed_teams').map((team) => String(team).trim()).join(',')
     payload.slots = Number(data.get('slots'))
+    payload.weight = Number(data.get('weight'))
+    if (!Number.isFinite(payload.weight) || payload.weight < 0 || payload.weight > 100) return alert('가중치는 0~100점 사이로 입력해 주세요.')
     const selectedKind = form.elements.kind.disabled ? state.duties.find((d) => d.id === id)?.kind : data.get('kind')
     const selectedLevel = data.get('min_level') ? Number(data.get('min_level')) : null
-    payload.min_level = selectedLevel === null ? null : selectedKind === 'equipment' ? Math.max(3, selectedLevel) : selectedLevel
+    payload.min_level = selectedLevel
     if (['daily', 'equipment'].includes(selectedKind)) {
       const microArea = payload.area.includes('미생물')
       const teams = payload.allowed_teams.split(',').filter(Boolean)
@@ -380,7 +396,7 @@ export function createLabManagement(supabase, currentProfile) {
     const eligibleIds = new Set(options.map((p) => p.id))
     const currentIneligible = a && !eligibleIds.has(a.person_id)
     dialog.querySelector('#labAssignFrom').textContent = `현재 담당: ${name(a?.person_id)}${currentIneligible ? ' · 자격 조건에 맞지 않아 후보에서 제외됨' : ''}`
-    form.elements.person_id.innerHTML = `${target && !eligibleIds.has(target) ? '<option value="__select__" disabled>적격한 새 담당자를 선택해 주세요</option>' : ''}<option value="">미배정으로 변경</option>${options.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.team)}${d.kind === 'equipment' && role === 'deputy' ? ` · Level ${p.level}` : ''} · ${workload(p.id)}건</option>`).join('')}`
+    form.elements.person_id.innerHTML = `${target && !eligibleIds.has(target) ? '<option value="__select__" disabled>적격한 새 담당자를 선택해 주세요</option>' : ''}<option value="">미배정으로 변경</option>${options.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.team)}${d.kind === 'equipment' && role === 'deputy' ? ` · Level ${p.level ?? '미정'}` : ''} · ${personMetrics(p.id).count}건 · ${scoreText(personMetrics(p.id).score)}점</option>`).join('')}`
     form.elements.person_id.value = target && !eligibleIds.has(target) ? '__select__' : target
     form.elements.effective_date.value = state.year === new Date().getFullYear() ? today() : `${state.year}-01-01`
     dialog.showModal()
@@ -518,10 +534,6 @@ export function createLabManagement(supabase, currentProfile) {
     root.querySelector('[data-lab-add-duty]')?.addEventListener('click', () => openDuty())
     root.querySelectorAll('[data-lab-edit-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labEditDuty)) })
     root.querySelector('#labDutyForm')?.addEventListener('submit', saveDuty)
-    root.querySelector('#labDutyForm [name="kind"]')?.addEventListener('change', (event) => {
-      const minLevel = root.querySelector('#labDutyForm [name="min_level"]')
-      if (event.target.value === 'equipment' && minLevel.value && Number(minLevel.value) < 3) minLevel.value = '3'
-    })
     root.querySelector('[data-lab-delete-duty]')?.addEventListener('click', deleteDuty)
     root.querySelector('[data-lab-duty-cancel]')?.addEventListener('click', () => root.querySelector('#labDutyDialog').close())
     root.querySelectorAll('[data-lab-print]').forEach((b) => { b.onclick = () => {

@@ -17,7 +17,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
     && d.allowed_teams.split(',').some((team) => team.includes('미생물'))
   const meetsLevel = (p, d, role) => (d.kind === 'equipment' && role === 'primary')
     || (d.kind === 'pipette' && d.category !== '일반QC')
-    || (Number(p.level) || 0) >= Math.max(d.kind === 'equipment' || d.kind === 'pipette' ? 3 : 1, Number(d.min_level) || 1)
+    || ((d.kind !== 'pipette' || d.category !== '일반QC' || (Number(p.level) || 0) >= 3)
+      && (d.min_level == null || (Number(p.level) || 0) >= Number(d.min_level)))
   const teamAllowed = (p, d, role) => {
     if (!d.allowed_teams || (d.kind === 'equipment' && role === 'primary' && !microDuty(d))) return true
     return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
@@ -30,7 +31,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const sameDuty = (d, id) => current.some((a) => a.duty_id === d.id && a.person_id === id)
   const workload = (id) => current.reduce((n, a) => {
     const d = dutyById.get(a.duty_id)
-    return n + (a.person_id === id && d && d.kind !== 'group' && !(d.kind === 'equipment' && a.assignment_role === 'primary') ? 1 : 0)
+    return n + (a.person_id === id && d && d.kind !== 'group' && !(d.kind === 'equipment' && a.assignment_role === 'primary') ? Number(d.weight ?? 1) : 0)
   }, 0)
   const pipetteCount = (id) => current.filter((a) => a.person_id === id && dutyById.get(a.duty_id)?.kind === 'pipette'
     && dutyById.get(a.duty_id)?.category === '일반QC').length
@@ -40,8 +41,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
       || (p.recommendation_excluded ?? p.job_role.includes('지원업무'))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
-      if (microDuty(d)) return p.equipment_allowed && (p.level || 0) >= Math.max(3, d.min_level)
-      if (!p.equipment_allowed || (p.level || 0) < Math.max(3, d.min_level) || compliance(p) || micro(p) || isSME(p)) return false
+      if (microDuty(d)) return p.equipment_allowed
+      if (!p.equipment_allowed || compliance(p) || micro(p) || isSME(p)) return false
       return true
     }
     if (d.kind === 'daily') {

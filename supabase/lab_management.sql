@@ -38,6 +38,7 @@ create table if not exists public.lab_duties (
   detail text not null default '',
   slots integer not null default 1 check (slots between 1 and 30),
   min_level integer check (min_level between 1 and 4),
+  weight numeric(7,2) not null default 1 check (weight between 0 and 100),
   allowed_teams text not null default '',
   fixed_only boolean not null default false,
   active boolean not null default true,
@@ -164,7 +165,7 @@ begin
         if (p.team like '%미생물%') <> (d.area like '%미생물%' and d.allowed_teams like '%미생물%') then
           raise exception '미생물실 장비는 미생물팀 SME만, 일반 장비는 일반 QC SME만 지정할 수 있습니다'; end if;
       elsif not p.equipment_allowed
-        or coalesce(p.level,0) < greatest(3,coalesce(d.min_level,1))
+        or (d.min_level is not null and coalesce(p.level,0) < d.min_level)
         or p.team like '%컴플라이언스%'
         or (d.area like '%미생물%' and d.allowed_teams like '%미생물%' and p.team not like '%미생물%')
         or (not (d.area like '%미생물%' and d.allowed_teams like '%미생물%')
