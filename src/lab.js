@@ -172,7 +172,7 @@ export function createLabManagement(supabase, currentProfile) {
     const cell = (r, slot) => { const a = assigned(d, r, slot); const p = a && peopleById().get(a.person_id)
       return `<span class="lab-assignee ${p && !isAvailable(p) ? 'lab-invalid' : ''}">${p ? esc(p.name) : '<em>미배정</em>'}</span>${admin ? `<button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${slot}" data-lab-role="${r}">${a ? '변경' : '배정'}</button>` : ''}` }
     return `<tr class="${d.active ? '' : 'lab-disabled'}"><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td><b>${esc(d.title)}</b><small>가중치 ${scoreText(dutyWeight(d))}점 · 최소 Level ${d.min_level ?? '미정'} · ${esc(d.category)}${d.detail ? ` · ${esc(d.detail)}` : ''}${d.kind === 'equipment' ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}</small></td>
-      <td>${esc(d.frequency)}${admin ? `<button class="lab-edit" data-lab-edit-duty="${d.id}">업무 수정</button>` : ''}</td><td>${d.kind === 'equipment' ? `<div class="lab-assignment">정 ${cell('primary', 1)}</div>` : ''}
+      <td>${esc(d.frequency)}${admin ? `<button class="lab-edit" data-lab-edit-duty="${d.id}">업무 수정</button><button class="lab-edit" data-lab-copy-duty="${d.id}">복사해 등록</button>` : ''}</td><td>${d.kind === 'equipment' ? `<div class="lab-assignment">정 ${cell('primary', 1)}</div>` : ''}
       ${Array.from({ length: d.slots }, (_, i) => `<div class="lab-assignment">${d.kind === 'equipment' ? '부 ' : d.slots > 1 ? `${i + 1} ` : ''}${cell(role, i + 1)}</div>`).join('')}</td></tr>`
   }
   const filteredDuties = () => state.duties.filter((d) => (state.showInactiveDuties || d.active)
@@ -190,6 +190,7 @@ export function createLabManagement(supabase, currentProfile) {
     tbody.innerHTML = rows.map(dutyRow).join('') || '<tr><td colspan="5">검색 결과가 없습니다.</td></tr>'
     tbody.querySelectorAll('[data-lab-open]').forEach((button) => { button.onclick = () => openAssignment(button) })
     tbody.querySelectorAll('[data-lab-edit-duty]').forEach((button) => { button.onclick = () => openDuty(state.duties.find((d) => d.id === button.dataset.labEditDuty)) })
+    tbody.querySelectorAll('[data-lab-copy-duty]').forEach((button) => { button.onclick = () => openDuty(state.duties.find((d) => d.id === button.dataset.labCopyDuty), true) })
   }
   function personDetail(p) {
     const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter((x) => x.d && x.d.active)
@@ -268,7 +269,7 @@ export function createLabManagement(supabase, currentProfile) {
   }
   function dutyDialog() {
     return `<dialog id="labDutyDialog" class="lab-dialog"><form id="labDutyForm" class="form"><h2 id="labDutyHeading">부업무 등록</h2>
-      <input name="id" type="hidden" /><label>업무 ID<input name="code" maxlength="60" required placeholder="예: SUP-2027-01" /></label>
+      <input name="id" type="hidden" /><label>업무 ID<input name="code" maxlength="60" required readonly /><small>업무 유형과 운영 연도로 자동 부여됩니다. 등록 후에는 변경되지 않습니다.</small></label>
       <label>업무 유형<select name="kind">${TYPES.map((k) => `<option value="${k}">${KINDS[k]}</option>`).join('')}</select></label>
       <label>업무명<input name="title" maxlength="200" required /></label><label>구역<input name="area" maxlength="100" placeholder="예: 2층 이화학시험실" /></label>
       <label>세부 분류<input name="category" maxlength="80" placeholder="청소/정리, 일반QC 등" /><small>아침업무의 세부 분류는 청소/정리입니다.</small></label>
@@ -280,7 +281,7 @@ export function createLabManagement(supabase, currentProfile) {
       <label>상세 내용<textarea name="detail" maxlength="2000"></textarea></label>
       <label class="lab-check"><input name="fixed_only" type="checkbox" /> 지정 고정업무 (일반 자동 추천 제외)</label>
       <label class="lab-check"><input name="active" type="checkbox" checked /> 운영 중</label>
-      <p class="lab-muted">업무를 등록한 뒤 담당자를 별도로 배정합니다. 기존 업무의 ID·유형을 바꾸면 이력 해석이 어려울 수 있습니다.</p>
+      <p class="lab-muted">복사 등록 시 업무 조건만 가져오며 담당자는 새로 배정합니다. 등록 후 업무 ID는 변경할 수 없습니다.</p>
       <div class="modal-actions"><button type="button" class="danger" data-lab-delete-duty hidden>업무 삭제</button><button type="button" class="secondary" data-lab-duty-cancel>취소</button><button type="submit" class="primary">업무 저장</button></div></form></dialog>`
   }
   function proposalDialog() {
@@ -317,27 +318,38 @@ export function createLabManagement(supabase, currentProfile) {
     state.proposal = null
     await load()
   }
-  function openDuty(d = null) {
+  const codePrefix = { daily: 'DY', equipment: 'EQ', fixed: 'FIX', pipette: 'PIP', group: 'GRP' }
+  function nextDutyCode(kind, extraCodes = []) {
+    const stem = `${codePrefix[kind] || 'DUTY'}-${state.year}-`
+    const taken = [...state.duties.map((d) => d.code), ...extraCodes]
+    const numbers = taken.filter((code) => code.startsWith(stem) && /^\d+$/.test(code.slice(stem.length)))
+      .map((code) => Number(code.slice(stem.length)))
+    return `${stem}${String(Math.max(0, ...numbers) + 1).padStart(3, '0')}`
+  }
+  function openDuty(d = null, copy = false) {
+    if (copy && !d) return
     const dialog = root.querySelector('#labDutyDialog'), form = dialog.querySelector('form')
     form.reset()
-    form.elements.id.value = d?.id || ''
-    dialog.querySelector('#labDutyHeading').textContent = d ? '부업무 수정' : '부업무 등록'
+    form.elements.id.value = copy ? '' : d?.id || ''
+    form.dataset.copyFrom = copy ? d.id : ''
+    dialog.querySelector('#labDutyHeading').textContent = copy ? `${d.title} · 복사 등록` : d ? '부업무 수정' : '부업무 등록'
     for (const key of ['code','kind','title','area','category','frequency','slots','min_level','weight','detail']) {
       if (d) form.elements[key].value = d[key] ?? ''
     }
+    if (!d || copy) form.elements.code.value = nextDutyCode(form.elements.kind.value)
     const selectedTeams = new Set((d?.allowed_teams || '').split(',').map((team) => team.trim()))
     const standard = new Set(DUTY_TEAMS.map(([value]) => value))
     dialog.querySelector('#labLegacyTeams').innerHTML = [...selectedTeams].filter((team) => team && !standard.has(team))
       .map((team) => `<label><input type="checkbox" name="allowed_teams" value="${esc(team)}" checked />기존 설정: ${esc(team)}</label>`).join('')
     form.querySelectorAll('[name="allowed_teams"]').forEach((input) => { input.checked = selectedTeams.has(input.value) })
     form.elements.fixed_only.checked = Boolean(d?.fixed_only)
-    form.elements.active.checked = d ? d.active : true
-    dialog.querySelector('[data-lab-delete-duty]').hidden = !d?.active
-    const hasAssignments = d && state.assignments.some((a) => a.duty_id === d.id)
-    form.elements.code.disabled = Boolean(hasAssignments)
+    form.elements.active.checked = copy ? true : d ? d.active : true
+    dialog.querySelector('[data-lab-delete-duty]').hidden = copy || !d?.active
+    const hasAssignments = d && !copy && state.assignments.some((a) => a.duty_id === d.id)
     form.elements.kind.disabled = Boolean(hasAssignments)
     syncDailyFields(form)
     dialog.showModal()
+    if (copy) { form.elements.title.focus(); form.elements.title.select() }
   }
   function syncDailyFields(form) {
     const daily = form.elements.kind.value === 'daily'
@@ -353,6 +365,9 @@ export function createLabManagement(supabase, currentProfile) {
     payload.weight = Number(data.get('weight'))
     if (!Number.isFinite(payload.weight) || payload.weight < 0 || payload.weight > 100) return alert('가중치는 0~100점 사이로 입력해 주세요.')
     const selectedKind = form.elements.kind.disabled ? state.duties.find((d) => d.id === id)?.kind : data.get('kind')
+    if (!id && form.dataset.copyFrom && payload.title === state.duties.find((d) => d.id === form.dataset.copyFrom)?.title) {
+      return alert('복사한 업무는 새 업무명으로 바꿔 주세요.')
+    }
     const selectedLevel = data.get('min_level') ? Number(data.get('min_level')) : null
     payload.min_level = selectedLevel
     if (selectedKind === 'daily') payload.category = '청소/정리'
@@ -364,15 +379,23 @@ export function createLabManagement(supabase, currentProfile) {
     }
     payload.fixed_only = data.get('fixed_only') === 'on'
     payload.active = data.get('active') === 'on'
-    if (!form.elements.code.disabled) payload.code = String(data.get('code') || '').trim()
     if (!form.elements.kind.disabled) payload.kind = data.get('kind')
-    if (!id) payload.year = state.year
+    if (!id) { payload.year = state.year; payload.code = nextDutyCode(selectedKind) }
     if (id && state.assignments.some((a) => a.duty_id === id && a.slot > payload.slots)) return alert('이미 배정된 순번보다 필요 인원을 줄일 수 없습니다.')
     const button = form.querySelector('[type="submit"]'); button.disabled = true
-    const { data: savedDuty, error } = id
+    let result = id
       ? await supabase.from('lab_duties').update(payload).eq('id', id).select('min_level').single()
       : await supabase.from('lab_duties').insert(payload).select('min_level').single()
+    if (!id && result.error?.code === '23505') {
+      const { data: current, error: listError } = await supabase.from('lab_duties').select('code').eq('year', state.year)
+      if (!listError) {
+        payload.code = nextDutyCode(selectedKind, (current || []).map((d) => d.code))
+        form.elements.code.value = payload.code
+        result = await supabase.from('lab_duties').insert(payload).select('min_level').single()
+      }
+    }
     button.disabled = false
+    const { data: savedDuty, error } = result
     if (error) return alert(`업무를 저장하지 못했습니다: ${error.message}`)
     if (savedDuty.min_level !== selectedLevel) {
       await load()
@@ -544,8 +567,13 @@ export function createLabManagement(supabase, currentProfile) {
     root.querySelector('[data-lab-cancel]')?.addEventListener('click', () => root.querySelector('#labAssignDialog').close())
     root.querySelector('[data-lab-add-duty]')?.addEventListener('click', () => openDuty())
     root.querySelectorAll('[data-lab-edit-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labEditDuty)) })
+    root.querySelectorAll('[data-lab-copy-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labCopyDuty), true) })
     root.querySelector('#labDutyForm')?.addEventListener('submit', saveDuty)
-    root.querySelector('#labDutyForm [name="kind"]')?.addEventListener('change', (event) => syncDailyFields(event.currentTarget.form))
+    root.querySelector('#labDutyForm [name="kind"]')?.addEventListener('change', (event) => {
+      const form = event.currentTarget.form
+      if (!form.elements.id.value) form.elements.code.value = nextDutyCode(event.currentTarget.value)
+      syncDailyFields(form)
+    })
     root.querySelector('[data-lab-delete-duty]')?.addEventListener('click', deleteDuty)
     root.querySelector('[data-lab-duty-cancel]')?.addEventListener('click', () => root.querySelector('#labDutyDialog').close())
     root.querySelectorAll('[data-lab-print]').forEach((b) => { b.onclick = () => {
