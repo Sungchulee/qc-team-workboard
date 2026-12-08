@@ -163,8 +163,8 @@ export function createLabManagement(supabase, currentProfile) {
         : state.tab === 'duties' ? dutiesView() : state.tab === 'people' ? peopleView()
           : state.tab === 'history' ? historyView() : printView()}</section>${admin ? assignmentDialog() + dutyDialog() + proposalDialog() : ''}`
     }
-    root.querySelector('[data-lab-refresh]').onclick = load
-    root.querySelectorAll('[data-lab-tab]').forEach((b) => { b.onclick = () => { state.tab = b.dataset.labTab; render() } })
+    root.querySelector('[data-lab-refresh]').onclick = () => { state.notice = ''; load() }
+    root.querySelectorAll('[data-lab-tab]').forEach((b) => { b.onclick = () => { state.notice = ''; state.tab = b.dataset.labTab; render() } })
     bind()
   }
   const gapCount = () => state.duties.filter((d) => d.active && d.kind !== 'group').reduce((n, d) => n + Array.from({ length: d.slots }, (_, i) => assigned(d, roleOf(d), i + 1) ? 0 : 1).reduce((a, b) => a + b, 0), 0)
@@ -723,13 +723,13 @@ export function createLabManagement(supabase, currentProfile) {
   }
   function bind() {
     root.querySelectorAll('[data-lab-room-sme]').forEach((form) => { form.onsubmit = saveRoomSme })
-    root.querySelector('#labYear')?.addEventListener('change', (e) => { state.year = Number(e.target.value); state.proposal = null; state.showArchivedHistory = false; load() })
+    root.querySelector('#labYear')?.addEventListener('change', (e) => { state.notice = ''; state.year = Number(e.target.value); state.proposal = null; state.showArchivedHistory = false; load() })
     root.querySelector('[data-lab-reset-history]')?.addEventListener('click', resetHistory)
     root.querySelector('[data-lab-archived-history]')?.addEventListener('click', () => { state.showArchivedHistory = !state.showArchivedHistory; render() })
     root.querySelectorAll('[data-lab-propose]').forEach((b) => { b.onclick = () => openProposal(b.dataset.labPropose) })
     root.querySelector('[data-lab-proposal-save]')?.addEventListener('click', saveProposal)
     root.querySelector('[data-lab-proposal-cancel]')?.addEventListener('click', () => root.querySelector('#labProposalDialog').close())
-    root.querySelectorAll('[data-lab-kind]').forEach((b) => { b.onclick = () => { state.kind = b.dataset.labKind; state.tab = 'duties'; render() } })
+    root.querySelectorAll('[data-lab-kind]').forEach((b) => { b.onclick = () => { state.notice = ''; state.kind = b.dataset.labKind; state.tab = 'duties'; render() } })
     root.querySelectorAll('[data-lab-open]').forEach((b) => { b.onclick = () => openAssignment(b) })
     root.querySelectorAll('[data-lab-person]').forEach((b) => { b.onclick = () => { state.personId = b.dataset.labPerson; render() } })
     root.querySelector('#labRoleFilter')?.addEventListener('change', (event) => {
@@ -816,5 +816,5 @@ export function createLabManagement(supabase, currentProfile) {
     } })
   }
 
-  return { show: async () => { if (!state.loaded) await load(); else render() } }
+  return { show: async () => { state.notice = ''; if (!state.loaded) await load(); else render() } }
 }
