@@ -326,18 +326,20 @@ export function createLabManagement(supabase, currentProfile) {
     const dialog = root.querySelector('#labAssignDialog'), form = dialog.querySelector('form')
     form.elements.duty_id.value = d.id; form.elements.slot.value = slot; form.elements.role.value = role
     dialog.querySelector('#labAssignTitle').textContent = `${d.code} · ${d.title} (${role === 'deputy' ? '부' : role === 'primary' && d.kind === 'equipment' ? '정' : slot + '번'})`
-    dialog.querySelector('#labAssignFrom').textContent = `현재 담당: ${name(a?.person_id)}`
     const target = button.dataset.labTarget || a?.person_id || ''
     const options = candidates(d, role, slot)
-    form.elements.person_id.innerHTML = `<option value="">미배정으로 변경</option>${options.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.team)} · ${workload(p.id)}건</option>`).join('')}`
-    if (a && !options.some((p) => p.id === a.person_id)) form.elements.person_id.insertAdjacentHTML('beforeend', `<option value="${a.person_id}">${esc(name(a.person_id))} · 현재 담당 (재직·자격 확인)</option>`)
-    form.elements.person_id.value = target
+    const eligibleIds = new Set(options.map((p) => p.id))
+    const currentIneligible = a && !eligibleIds.has(a.person_id)
+    dialog.querySelector('#labAssignFrom').textContent = `현재 담당: ${name(a?.person_id)}${currentIneligible ? ' · 자격 조건에 맞지 않아 후보에서 제외됨' : ''}`
+    form.elements.person_id.innerHTML = `${target && !eligibleIds.has(target) ? '<option value="__select__" disabled>적격한 새 담당자를 선택해 주세요</option>' : ''}<option value="">미배정으로 변경</option>${options.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.team)}${d.kind === 'equipment' && role === 'deputy' ? ` · Level ${p.level}` : ''} · ${workload(p.id)}건</option>`).join('')}`
+    form.elements.person_id.value = target && !eligibleIds.has(target) ? '__select__' : target
     form.elements.effective_date.value = state.year === new Date().getFullYear() ? today() : `${state.year}-01-01`
     dialog.showModal()
   }
   async function saveAssignment(event) {
     event.preventDefault()
     const form = event.currentTarget, data = new FormData(form)
+    if (form.elements.person_id.value === '__select__') return alert('자격 조건에 맞는 담당자를 선택해 주세요.')
     const button = form.querySelector('[type="submit"]'); button.disabled = true
     const { error } = await supabase.rpc('lab_set_assignment', {
       p_duty_id: data.get('duty_id'), p_slot: Number(data.get('slot')), p_role: data.get('role'),
