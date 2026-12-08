@@ -161,20 +161,31 @@ begin
     if d.kind = 'equipment' then
       if p_role = 'primary' then
         if position('SME' in p.job_role) = 0 then raise exception '정 담당은 SME만 지정할 수 있습니다'; end if;
-      elsif not p.equipment_allowed or coalesce(p.level,0) < greatest(3,d.min_level)
-        or p.team like '%컴플라이언스%' or p.team like '%미생물%' or position('SME' in p.job_role) > 0 then
-        raise exception '기기 부 담당은 참여 허용된 Level 3 이상 시험자만 가능합니다';
+        if (p.team like '%미생물%') <> (d.area like '%미생물%' and d.allowed_teams like '%미생물%') then
+          raise exception '미생물실 장비는 미생물팀 SME만, 일반 장비는 일반 QC SME만 지정할 수 있습니다'; end if;
+      elsif not p.equipment_allowed
+        or coalesce(p.level,0) < greatest(case when d.area like '%미생물%' and d.allowed_teams like '%미생물%' then 4 else 3 end,d.min_level)
+        or p.team like '%컴플라이언스%'
+        or (d.area like '%미생물%' and d.allowed_teams like '%미생물%' and p.team not like '%미생물%')
+        or (not (d.area like '%미생물%' and d.allowed_teams like '%미생물%')
+          and (p.team like '%미생물%' or position('SME' in p.job_role) > 0)) then
+        raise exception '기기 부 담당의 소속·Level·참여 허용을 확인해 주세요';
       end if;
       if p_role = 'deputy' and d.allowed_teams <> '' and not (
         p.team = any(string_to_array(replace(d.allowed_teams,' ',''),','))
         or (position('제품분석팀' in d.allowed_teams) > 0 and p.team like '제품분석%팀')
+        or (position('미생물' in d.allowed_teams) > 0 and p.team like '%미생물%')
       ) then raise exception '기기 부 담당의 허용 소속을 확인해 주세요'; end if;
     elsif d.kind = 'daily' then
-      if p.team like '%컴플라이언스%' then
+      if p.team like '%미생물%' then
+        if d.area not like '%미생물%' or d.allowed_teams not like '%미생물%'
+          or (not d.fixed_only and not p.daily_allowed) then
+          raise exception '미생물팀은 미생물실 전용 일일업무만 배정할 수 있습니다'; end if;
+      elsif d.area like '%미생물%' and d.allowed_teams like '%미생물%' then
+        raise exception '미생물실 전용 일일업무는 미생물팀만 배정할 수 있습니다';
+      elsif p.team like '%컴플라이언스%' then
         if d.area not like '%3층%' or d.area not like '%사무실%' or d.category not like '%청소%' then
           raise exception '컴플라이언스팀은 3층 청소 업무만 배정할 수 있습니다'; end if;
-      elsif p.team like '%미생물%' then
-        raise exception '미생물팀 일일업무는 별도 관리 대상입니다';
       elsif not d.fixed_only and (not p.daily_allowed or position('SME' in p.job_role) > 0 or p.job_role like '%팀장%') then
         raise exception '일일 참여 허용 여부를 확인해 주세요';
       end if;
