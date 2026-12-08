@@ -196,7 +196,7 @@ export function createLabManagement(supabase, currentProfile) {
     const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter((x) => x.d && x.d.active)
     const metrics = personMetrics(p.id)
     return `<div class="lab-person-detail"><h3>${esc(p.name)} <small>${esc(p.team)} · ${esc(roleCategory(p.job_role))} · Level ${p.level ?? '—'} · ${esc(p.employment)} · ${metrics.count}건 · ${scoreText(metrics.score)}점</small></h3>
-      ${TYPES.map((kind) => { const selected = items.filter((x) => x.d.kind === kind); return `<div><b>${KINDS[kind]} (${selected.length}건 · ${scoreText(selected.reduce((n, x) => n + dutyWeight(x.d), 0))}점)</b><ul>${selected.map(({ d, a }) => `<li>${esc(d.title)} <small>${esc(d.code)} · ${scoreText(dutyWeight(d))}점${a.assignment_role === 'deputy' ? ' · 부' : a.assignment_role === 'primary' && kind === 'equipment' ? ' · 정' : ''}</small>${admin ? ` <button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</li>`).join('') || '<li class="lab-muted">해당 업무 없음</li>'}</ul></div>` }).join('')}</div>`
+      ${TYPES.map((kind) => { const selected = items.filter((x) => x.d.kind === kind); return `<div><b>${KINDS[kind]} (${selected.length}건 · ${scoreText(selected.reduce((n, x) => n + dutyWeight(x.d), 0))}점)</b><ul>${selected.map(({ d, a }) => `<li>${esc(d.title)} <small>담당구역: ${esc(d.area || '미지정')} · ${esc(d.code)} · ${scoreText(dutyWeight(d))}점${a.assignment_role === 'deputy' ? ' · 부' : a.assignment_role === 'primary' && kind === 'equipment' ? ' · 정' : ''}</small>${admin ? ` <button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</li>`).join('') || '<li class="lab-muted">해당 업무 없음</li>'}</ul></div>` }).join('')}</div>`
   }
   function suggestions(p) {
     const excluded = (person) => person.recommendation_excluded ?? person.job_role.includes('지원업무')
@@ -248,9 +248,9 @@ export function createLabManagement(supabase, currentProfile) {
     return state.people.flatMap((p) => {
       const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter(({ d }) => d?.active)
         .sort((a, b) => TYPES.indexOf(a.d.kind) - TYPES.indexOf(b.d.kind) || a.d.code.localeCompare(b.d.code))
-      const total = Math.max(1, Math.ceil(items.length / 30))
+      const total = Math.max(1, Math.ceil(items.length / 15))
       return Array.from({ length: total }, (_, i) => `<div class="lab-print-person"><h3>${esc(p.name)} ${total > 1 ? `(${i + 1}/${total})` : ''}<small>${esc(p.team)} · ${esc(p.employment)} · ${items.length}건 · ${scoreText(items.reduce((sum, x) => sum + dutyWeight(x.d), 0))}점</small></h3>
-        <ul>${items.slice(i * 30, i * 30 + 30).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>${esc(d.code)}</small></li>`).join('') || '<li>배정된 업무 없음</li>'}</ul></div>`)
+        <ul>${items.slice(i * 15, i * 15 + 15).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>담당구역: ${esc(d.area || '미지정')} · ${esc(d.code)}</small></li>`).join('') || '<li>배정된 업무 없음</li>'}</ul></div>`)
     })
   }
   function printView() {
