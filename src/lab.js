@@ -73,15 +73,15 @@ export function createLabManagement(supabase, currentProfile) {
     if (!isAvailable(p) || !teamAllowed(p, d, role) || !meetsLevel(p, d, role)) return false
     if (['daily', 'equipment'].includes(d.kind) && isMicro(p) !== isMicroDuty(d)) return false
     if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id && (a.slot !== slot || a.assignment_role !== role))) return false
+    if (d.kind === 'equipment' && role === 'primary') return isSME(p)
+    if (roleCategory(p.job_role) !== '시험자') return false
     if (d.kind === 'equipment') {
-      if (role === 'primary') return isSME(p)
       if (isMicroDuty(d)) return p.equipment_allowed
       return p.equipment_allowed && !isCompliance(p) && !isMicro(p) && !isSME(p)
     }
     if (d.kind === 'daily') {
+      if (!p.daily_allowed) return false
       if (isCompliance(p)) return Boolean(d.allowed_teams.trim())
-      if (isMicro(p)) return p.daily_allowed || d.fixed_only
-      if (!d.fixed_only && (!p.daily_allowed || isSME(p) || p.job_role.includes('팀장'))) return false
       return true
     }
     if (d.kind === 'group') return p.group_allowed && !isCompliance(p) && !isMicro(p) && !isSME(p) && !p.job_role.includes('팀장')
