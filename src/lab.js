@@ -397,24 +397,44 @@ export function createLabManagement(supabase, currentProfile) {
       return a.title.localeCompare(b.title, 'ko-KR', { numeric: true }) || a.code.localeCompare(b.code)
     })
     const maxDutyPages = smePrintPage ? 4 : 5
-    const groupCount = new Set(items.map((d) => `${d.kind}:\u0000${areaOf(d)}`)).size
-    const capacity = Math.max(1, Math.ceil((items.length + groupCount + TYPES.length + 2 * (maxDutyPages - 1)) / maxDutyPages))
-    const pages = []
-    let rows = [], lastKind = '', lastArea = '', previous = null
+    const groups = []
     for (const d of items) {
-      if (rows.length >= capacity && pages.length < maxDutyPages - 1) {
-        pages.push(rows); rows = []; lastKind = ''; lastArea = ''
-      }
       const area = areaOf(d)
-      if (d.kind !== lastKind) { rows.push({ kindHeader: KINDS[d.kind] || d.kind }); lastKind = d.kind; lastArea = '' }
-      if (area !== lastArea) {
-        rows.push({ areaHeader: area, continued: previous?.kind === d.kind && areaOf(previous) === area })
-        lastArea = area
-      }
-      rows.push(d)
-      previous = d
+      const last = groups.at(-1)
+      if (last?.kind === d.kind && last.area === area) last.duties.push(d)
+      else groups.push({ kind: d.kind, area, duties: [d] })
     }
-    if (rows.length) pages.push(rows)
+    // Keep each area together; split only an area that cannot fit on one A3 sheet.
+    const printGroups = groups.flatMap((group) => {
+      const chunks = []
+      for (let i = 0; i < group.duties.length; i += 80) {
+        chunks.push({ ...group, duties: group.duties.slice(i, i + 80), continued: i > 0 })
+      }
+      return chunks
+    })
+    const packGroups = (limit) => {
+      const result = []
+      let rows = [], lastKind = ''
+      for (const group of printGroups) {
+        const extra = group.duties.length + 1 + (lastKind === group.kind ? 0 : 1)
+        if (rows.length && rows.length + extra > limit) {
+          result.push(rows); rows = []; lastKind = ''
+        }
+        if (lastKind !== group.kind) rows.push({ kindHeader: KINDS[group.kind] || group.kind })
+        rows.push({ areaHeader: group.area, continued: group.continued }, ...group.duties)
+        lastKind = group.kind
+      }
+      if (rows.length) result.push(rows)
+      return result
+    }
+    let low = Math.max(1, ...printGroups.map((g) => g.duties.length + 2))
+    let high = Math.max(low, items.length + printGroups.length * 2)
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (packGroups(middle).length <= maxDutyPages) high = middle
+      else low = middle + 1
+    }
+    const pages = packGroups(low)
     const dutyPages = pages.map((rows, i) => page(`전체 배정표 (${i + 1}/${pages.length})`, rows)).join('')
     const cards = printPersonCards()
     const personPages = Array.from({ length: Math.ceil(cards.length / 12) }, (_, i) => `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 12)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p><div class="lab-print-people">${cards.slice(i * 12, i * 12 + 12).join('')}</div></section>`).join('')

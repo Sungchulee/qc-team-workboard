@@ -141,6 +141,9 @@
   .lab-duty-print-page > p { font-size: 6pt; margin-bottom: 1mm; }
   .lab-duty-print-page table { font-size: 6.5pt; line-height: 1.08; }
   .lab-duty-print-page th, .lab-duty-print-page td { padding: .45mm .8mm; }
+  .lab-duty-print-page thead { display: table-header-group; }
+  .lab-duty-print-page tr, .lab-sme-print-page tr { break-inside: avoid; page-break-inside: avoid; }
+  .lab-duty-print-page .lab-print-kind, .lab-duty-print-page .lab-print-area { break-after: avoid-page; page-break-after: avoid; }
   .lab-duty-print-page th:nth-child(1) { width: 9%; } .lab-duty-print-page th:nth-child(2) { width: 15%; }
   .lab-duty-print-page th:nth-child(3) { width: 31%; } .lab-duty-print-page th:nth-child(4) { width: 22%; }
   .lab-duty-print-page th:nth-child(5) { width: 23%; }
