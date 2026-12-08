@@ -115,7 +115,7 @@ export function createLabManagement(supabase, currentProfile) {
   async function load() {
     root.innerHTML = '<div class="loading">시험실관리 자료를 불러오는 중입니다…</div>'
     try {
-      const [people, duties, assignments, events, years, roomSmesResult] = await Promise.all([
+      const [people, duties, assignments, events, years, roomSmesResult, roomSmeSummaryReady] = await Promise.all([
         readAll('lab_people', (q) => q.order('source_code')),
         readAll('lab_duties', (q) => q.eq('year', state.year).order('code')),
         readAll('lab_assignments', (q) => q.order('id')),
@@ -123,6 +123,8 @@ export function createLabManagement(supabase, currentProfile) {
         readAll('lab_years', (q) => q.order('year')),
         readAll('lab_room_smes', (q) => q.eq('year', state.year).order('room_key'))
           .then((data) => ({ data, ready: true }), () => ({ data: [], ready: false })),
+        supabase.from('lab_room_smes').select('responsibilities').limit(1)
+          .then(({ error }) => !error, () => false),
       ])
       state.people = people
       state.selectedPersonIds = new Set([...state.selectedPersonIds].filter((id) => people.some((p) => p.id === id && !p.is_hidden)))
@@ -133,7 +135,7 @@ export function createLabManagement(supabase, currentProfile) {
       state.events = events.filter((e) => ids.has(e.duty_id)).reverse()
       state.years = years
       state.roomSmes = roomSmesResult.data
-      state.roomSmesReady = roomSmesResult.ready
+      state.roomSmesReady = roomSmesResult.ready && roomSmeSummaryReady
       state.published = years.find((y) => y.year === state.year)?.is_published || false
       state.error = ''
       state.loaded = true
@@ -178,10 +180,10 @@ export function createLabManagement(supabase, currentProfile) {
   const roomSmeRows = () => ROOM_SME_ROOMS.map(([room_key, room_name]) => {
     const stored = state.roomSmes.find((item) => item.room_key === room_key)
     return { room_key, room_name: stored?.room_name || room_name,
-      sme_name: stored?.sme_name ?? '' }
+      sme_name: stored?.sme_name ?? '', responsibilities: stored?.responsibilities ?? '' }
   })
   function roomSmeSection() {
-    return `<section class="lab-panel"><h2>실별 SME 정 담당 · ${state.year}</h2><p>각 실의 정 담당 SME입니다. 기기별 정 담당 배정과는 별도로 관리합니다.${!state.roomSmesReady ? ' 저장하려면 실별 SME SQL 설치가 필요합니다.' : ''}</p><div class="lab-room-sme-grid">${roomSmeRows().map((row) => `<form class="lab-room-sme-row" data-lab-room-sme="${esc(row.room_key)}"><b>${esc(row.room_name)}</b>${admin ? `<input name="sme_name" aria-label="${esc(row.room_name)} SME" maxlength="60" value="${esc(row.sme_name)}" required /><button type="submit" class="secondary" ${state.roomSmesReady ? '' : 'disabled'}>저장</button>` : `<span>${esc(row.sme_name || '미지정')}</span>`}</form>`).join('')}</div></section>`
+    return `<section class="lab-panel"><h2>실별 SME 정 담당 · ${state.year}</h2><p>실별 정 담당과 수행 업무 요약을 관리합니다. 기기별 정 담당 배정과는 별도이며, 저장한 내용은 A3 출력에도 표시됩니다.${!state.roomSmesReady ? ' 저장하려면 실별 SME 업무 요약 SQL을 먼저 적용해 주세요.' : ''}</p><div class="lab-room-sme-grid">${roomSmeRows().map((row) => `<form class="lab-room-sme-row" data-lab-room-sme="${esc(row.room_key)}"><b>${esc(row.room_name)}</b>${admin ? `<input name="sme_name" aria-label="${esc(row.room_name)} SME" maxlength="60" value="${esc(row.sme_name)}" placeholder="SME 이름" required /><textarea name="responsibilities" aria-label="${esc(row.room_name)} 담당 업무 요약" maxlength="300" rows="2" placeholder="담당 업무를 간략히 입력">${esc(row.responsibilities)}</textarea><button type="submit" class="secondary" ${state.roomSmesReady ? '' : 'disabled'}>저장</button>` : `<span>${esc(row.sme_name || '미지정')}</span><span class="lab-room-sme-summary">${esc(row.responsibilities || '업무 요약 미작성')}</span>`}</form>`).join('')}</div></section>`
   }
   async function saveRoomSme(event) {
     event.preventDefault()
@@ -190,10 +192,11 @@ export function createLabManagement(supabase, currentProfile) {
     const room = roomSmeRows().find((item) => item.room_key === form.dataset.labRoomSme)
     if (!room) return
     const smeName = form.elements.sme_name.value.trim()
+    const responsibilities = form.elements.responsibilities.value.trim()
     if (!smeName) return alert('SME 이름을 입력해 주세요.')
     const button = form.querySelector('[type="submit"]'); button.disabled = true
     const { error } = await supabase.from('lab_room_smes').upsert({ year: state.year,
-      room_key: room.room_key, room_name: room.room_name, sme_name: smeName }, { onConflict: 'year,room_key' })
+      room_key: room.room_key, room_name: room.room_name, sme_name: smeName, responsibilities }, { onConflict: 'year,room_key' })
     button.disabled = false
     if (error) return alert(`실별 SME를 저장하지 못했습니다: ${error.message}`)
     await load()
@@ -339,13 +342,16 @@ export function createLabManagement(supabase, currentProfile) {
     })
   }
   function printView() {
+    const smeRows = roomSmeRows()
+    const smePrintPage = state.roomSmesReady && smeRows.some((row) => row.sme_name || row.responsibilities)
+      ? `<section class="lab-print-page lab-sme-print-page"><h2>Q-Flow · ${state.year} 실별 SME 정 담당 및 수행 업무${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 · 출력일 ${esc(today())} · 기기별 정 담당 배정과 별도</p><table><thead><tr><th>담당 실·구역</th><th>SME 정 담당</th><th>담당 업무 요약</th></tr></thead><tbody>${smeRows.map((row) => `<tr><td>${esc(row.room_name)}</td><td>${esc(row.sme_name || '미지정')}</td><td>${esc(row.responsibilities || '미작성')}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 확인'}</footer></section>` : ''
     const dutyPages = TYPES.flatMap((kind) => {
       const items = state.duties.filter((d) => d.active && d.kind === kind)
       return Array.from({ length: Math.ceil(items.length / 42) }, (_, i) => page(`${KINDS[kind]} 배정표 (${i + 1}/${Math.ceil(items.length / 42)})`, items.slice(i * 42, i * 42 + 42)))
     }).join('')
     const cards = printPersonCards()
     const personPages = Array.from({ length: Math.ceil(cards.length / 12) }, (_, i) => `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 12)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p><div class="lab-print-people">${cards.slice(i * 12, i * 12 + 12).join('')}</div></section>`).join('')
-    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표는 유형별 여러 장으로 출력합니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 인쇄합니다. 브라우저 인쇄 설정에서 A3·가로 방향을 선택해 주세요.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
+    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표에 실별 SME 담당·업무 요약 1장이 포함됩니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 인쇄합니다. 브라우저 인쇄 설정에서 A3·가로 방향을 선택해 주세요.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄 (1장)</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
   }
   function assignmentDialog() {
     return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form"><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />

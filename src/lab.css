@@ -19,10 +19,12 @@
 .lab-panel { background: white; border: 1px solid #dbe3ee; border-radius: 12px; padding: 20px; margin-bottom: 16px; min-width: 0; }
 .lab-panel h2 { margin: 0 0 10px; font-size: 18px; }
 .lab-panel h3 { margin: 14px 0 8px; font-size: 15px; }
-.lab-room-sme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+.lab-room-sme-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .lab-room-sme-row { display: flex; align-items: center; gap: 8px; border-top: 1px solid #edf1f6; padding: 8px 0; font-size: 13px; }
-.lab-room-sme-row b { flex: 1; min-width: 0; }
-.lab-room-sme-row input { width: 120px; min-width: 0; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px; }
+.lab-room-sme-row b { flex: none; width: 165px; min-width: 0; }
+.lab-room-sme-row input { width: 110px; min-width: 0; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px; }
+.lab-room-sme-row textarea { flex: 1; min-width: 0; min-height: 48px; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px; font: inherit; resize: vertical; }
+.lab-room-sme-summary { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lab-room-sme-row button { flex: none; }
 .lab-panel .error { color: #b42318; }
 .lab-metrics, .lab-kind-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
@@ -109,14 +111,14 @@
 .lab-print-controls button { margin-right: 8px; }
 .lab-print-only { display: none; }
 @media(max-width: 1000px) { .lab-kind-grid { grid-template-columns: repeat(3, 1fr); } .lab-columns { grid-template-columns: 1fr; } .track-nav { order: 3; width: 100%; } .topbar { flex-wrap: wrap; height: auto; min-height: 58px; gap: 6px; padding-top: 6px; padding-bottom: 6px; } }
-@media(max-width: 650px) { #labTrack { padding: 12px; } .lab-metrics, .lab-kind-grid { grid-template-columns: repeat(2, 1fr); } .lab-room-sme-grid, .lab-person-form { grid-template-columns: 1fr; } .lab-person-form .lab-wide { grid-column: auto; } }
+@media(max-width: 650px) { #labTrack { padding: 12px; } .lab-metrics, .lab-kind-grid { grid-template-columns: repeat(2, 1fr); } .lab-person-form { grid-template-columns: 1fr; } .lab-person-form .lab-wide { grid-column: auto; } .lab-room-sme-row { flex-wrap: wrap; } .lab-room-sme-row b { width: 100%; } .lab-room-sme-row textarea, .lab-room-sme-summary { flex-basis: 100%; } }
 @page { size: A3 landscape; margin: 8mm; }
 @media print {
-  body:has(#labTrack[data-print="duties"]), body:has(#labTrack[data-print="people"]) { background: white; }
-  body:has(#labTrack[data-print="duties"]) .topbar, body:has(#labTrack[data-print="people"]) .topbar,
+  body:has(#labTrack[data-print="duties"]), body:has(#labTrack[data-print="people"]), body:has(#labTrack[data-print="smes"]) { background: white; }
+  body:has(#labTrack[data-print="duties"]) .topbar, body:has(#labTrack[data-print="people"]) .topbar, body:has(#labTrack[data-print="smes"]) .topbar,
   #scheduleTrack, #labTrack .lab-toolbar, #labTrack .lab-tabs, #labTrack .lab-print-controls, #labTrack .lab-dialog { display: none !important; }
   #labTrack { padding: 0; min-height: 0; background: white; }
-  #labTrack[data-print="duties"] #labPrintDuties, #labTrack[data-print="people"] #labPrintPeople { display: block !important; }
+  #labTrack[data-print="duties"] #labPrintDuties, #labTrack[data-print="people"] #labPrintPeople, #labTrack[data-print="smes"] #labPrintSmes { display: block !important; }
   .lab-print-page { break-after: page; page-break-after: always; color: #111827; font-family: Arial, 'Malgun Gothic', sans-serif; }
   .lab-print-page:last-child { break-after: auto; page-break-after: auto; }
   .lab-print-page h2 { font-size: 15pt; margin: 0 0 3mm; }
@@ -129,6 +131,8 @@
   .lab-print-equipment th:nth-child(1) { width: 9%; } .lab-print-equipment th:nth-child(2) { width: 14%; }
   .lab-print-equipment th:nth-child(3) { width: 27%; } .lab-print-equipment th:nth-child(4) { width: 22%; }
   .lab-print-equipment th:nth-child(5) { width: 28%; }
+  .lab-sme-print-page th:nth-child(1) { width: 24%; } .lab-sme-print-page th:nth-child(2) { width: 18%; } .lab-sme-print-page th:nth-child(3) { width: 58%; }
+  .lab-sme-print-page td { font-size: 10pt; line-height: 1.35; white-space: pre-wrap; padding: 3mm; }
   .lab-print-page footer { font-size: 7pt; margin-top: 2mm; }
   .lab-print-people { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2mm; }
   .lab-print-person { border: .3mm solid #cbd5e1; padding: 1.5mm; break-inside: avoid; min-height: 75mm; overflow-wrap: anywhere; }
