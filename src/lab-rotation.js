@@ -18,7 +18,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const meetsLevel = (p, d, role) => (d.kind === 'equipment' && role === 'primary')
     || (d.kind === 'pipette' && d.category !== '일반QC')
     || ((d.kind !== 'pipette' || d.category !== '일반QC' || (Number(p.level) || 0) >= 3)
-      && (d.min_level == null || (Number(p.level) || 0) >= Number(d.min_level)))
+      && ((d.kind === 'daily' && (Number(p.level) || 0) >= 1)
+        || (d.kind !== 'daily' && (d.min_level == null || (Number(p.level) || 0) >= Number(d.min_level)))))
   const teamAllowed = (p, d, role) => {
     if (!d.allowed_teams || (d.kind === 'equipment' && role === 'primary' && !microDuty(d))) return true
     return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
@@ -49,9 +50,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
       if (compliance(p)) return d.area.includes('3층') && d.area.includes('사무실') && d.category.includes('청소')
       if (micro(p)) return p.daily_allowed || d.fixed_only
       if (!d.fixed_only && (!p.daily_allowed || isSME(p) || p.job_role.includes('팀장'))) return false
-      return !current.some((a) => a.person_id === p.id && a.duty_id !== d.id && dutyById.get(a.duty_id)?.kind === 'daily'
-        && ((d.category === '기기점검' && dutyById.get(a.duty_id)?.category === '청소/정리')
-          || (d.category === '청소/정리' && dutyById.get(a.duty_id)?.category === '기기점검')))
+      return true
     }
     if (d.kind === 'group') return p.group_allowed && !compliance(p) && !micro(p) && !isSME(p)
       && !p.job_role.includes('팀장') && !current.some((a) => a.person_id === p.id && dutyById.get(a.duty_id)?.kind === 'group')
