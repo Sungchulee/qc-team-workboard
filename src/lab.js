@@ -20,14 +20,20 @@ export function createLabManagement(supabase, currentProfile) {
   const isSME = (p) => p.job_role.includes('SME')
   const isCompliance = (p) => p.team.includes('컴플라이언스')
   const isMicro = (p) => p.team.includes('미생물')
+  const teamAllowed = (p, d, role) => {
+    if (!d.allowed_teams || (d.kind === 'equipment' && role === 'primary')) return true
+    return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
+      ['QC 공통', 'QC 전체'].includes(team) || team === p.team
+      || (team === '제품분석팀' && /^제품분석.*팀$/.test(p.team))
+      || (team === '제품분석팀 SME' && /^제품분석.*팀$/.test(p.team) && isSME(p))
+      || (team === '시험검체실 SME' && isSME(p)))
+  }
   const isEligible = (p, d, role, slot = 1) => {
-    if (!isAvailable(p)) return false
+    if (!isAvailable(p) || !teamAllowed(p, d, role)) return false
     if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id && (a.slot !== slot || a.assignment_role !== role))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
-      const teams = d.allowed_teams.replaceAll(' ', '').split(',')
       return p.equipment_allowed && p.level >= Math.max(3, d.min_level) && !isCompliance(p) && !isMicro(p) && !isSME(p)
-        && (!d.allowed_teams || teams.includes(p.team) || (d.allowed_teams.includes('제품분석팀') && /^제품분석.*팀$/.test(p.team)))
     }
     if (d.kind === 'daily') {
       if (isCompliance(p)) return d.area.includes('3층') && d.area.includes('사무실') && d.category.includes('청소')
@@ -115,7 +121,8 @@ export function createLabManagement(supabase, currentProfile) {
   const gapCount = () => state.duties.filter((d) => d.active && d.kind !== 'group').reduce((n, d) => n + Array.from({ length: d.slots }, (_, i) => assigned(d, roleOf(d), i + 1) ? 0 : 1).reduce((a, b) => a + b, 0), 0)
   const issues = () => state.assignments.filter((a) => {
     const d = dutiesById().get(a.duty_id), p = peopleById().get(a.person_id)
-    return d && p && (!isAvailable(p) || (d.kind === 'equipment' && a.assignment_role === 'deputy' && (p.level < 3 || !p.equipment_allowed)))
+    return d && p && (!isAvailable(p) || !teamAllowed(p, d, a.assignment_role)
+      || (d.kind === 'equipment' && a.assignment_role === 'deputy' && (p.level < 3 || !p.equipment_allowed)))
   })
   function overview() {
     const assignedPeople = new Set(state.assignments.map((a) => a.person_id)).size
@@ -207,6 +214,8 @@ export function createLabManagement(supabase, currentProfile) {
       <p class="lab-muted">확정 시 기존 담당자 → 새 담당자 이력이 남습니다. 업무 교육·자격은 별도로 확인해 주세요.</p><div class="modal-actions"><button type="button" class="secondary" data-lab-cancel>취소</button><button class="primary" type="submit">변경 확정</button></div></form></dialog>`
   }
   function dutyDialog() {
+    const teams = [...new Set(['제품분석팀', ...state.people.map((p) => p.team),
+      ...state.duties.flatMap((d) => d.allowed_teams.split(',').map((team) => team.trim()))].filter(Boolean))]
     return `<dialog id="labDutyDialog" class="lab-dialog"><form id="labDutyForm" class="form"><h2 id="labDutyHeading">부업무 등록</h2>
       <input name="id" type="hidden" /><label>업무 ID<input name="code" maxlength="60" required placeholder="예: SUP-2027-01" /></label>
       <label>업무 유형<select name="kind">${TYPES.map((k) => `<option value="${k}">${KINDS[k]}</option>`).join('')}</select></label>
@@ -215,7 +224,7 @@ export function createLabManagement(supabase, currentProfile) {
       <label>수행 주기<input name="frequency" maxlength="100" placeholder="매일 아침 / 월 1회" /></label>
       <label>필요 인원<input name="slots" type="number" min="1" max="30" required value="1" /></label>
       <label>기기 부 최소 Level<input name="min_level" type="number" min="1" max="4" required value="3" /></label>
-      <label>기기 부 허용 소속 (쉼표 구분)<input name="allowed_teams" maxlength="300" placeholder="원자재분석팀, 제품분석팀" /></label>
+      <div class="lab-team-picker"><span>대상 소속 (여러 팀 선택 가능)</span><details><summary>소속 선택</summary><div>${teams.map((team) => `<label><input type="checkbox" name="allowed_teams" value="${esc(team)}" />${esc(team)}${team === '제품분석팀' ? ' (제품분석 1·2·3팀 전체)' : ''}</label>`).join('')}</div></details><small>선택하지 않으면 소속 제한이 없습니다. 지정 고정업무 여부와 별개로, 선택한 소속만 새 담당 후보가 됩니다. 기존의 ‘QC 공통·전체’는 소속 제한이 없는 값입니다.</small></div>
       <label>상세 내용<textarea name="detail" maxlength="2000"></textarea></label>
       <label class="lab-check"><input name="fixed_only" type="checkbox" /> 지정 고정업무 (일반 자동 추천 제외)</label>
       <label class="lab-check"><input name="active" type="checkbox" checked /> 운영 중</label>
@@ -261,9 +270,11 @@ export function createLabManagement(supabase, currentProfile) {
     form.reset()
     form.elements.id.value = d?.id || ''
     dialog.querySelector('#labDutyHeading').textContent = d ? '부업무 수정' : '부업무 등록'
-    for (const key of ['code','kind','title','area','category','frequency','slots','min_level','allowed_teams','detail']) {
+    for (const key of ['code','kind','title','area','category','frequency','slots','min_level','detail']) {
       if (d) form.elements[key].value = d[key] ?? ''
     }
+    const selectedTeams = new Set((d?.allowed_teams || '').split(',').map((team) => team.trim()))
+    form.querySelectorAll('[name="allowed_teams"]').forEach((input) => { input.checked = selectedTeams.has(input.value) })
     form.elements.fixed_only.checked = Boolean(d?.fixed_only)
     form.elements.active.checked = d ? d.active : true
     const hasAssignments = d && state.assignments.some((a) => a.duty_id === d.id)
@@ -274,7 +285,8 @@ export function createLabManagement(supabase, currentProfile) {
   async function saveDuty(event) {
     event.preventDefault()
     const form = event.currentTarget, data = new FormData(form), id = data.get('id')
-    const payload = Object.fromEntries(['title','area','category','frequency','allowed_teams','detail'].map((k) => [k, String(data.get(k) || '').trim()]))
+    const payload = Object.fromEntries(['title','area','category','frequency','detail'].map((k) => [k, String(data.get(k) || '').trim()]))
+    payload.allowed_teams = data.getAll('allowed_teams').map((team) => String(team).trim()).join(',')
     payload.slots = Number(data.get('slots'))
     payload.min_level = Math.max(3, Number(data.get('min_level')))
     payload.fixed_only = data.get('fixed_only') === 'on'

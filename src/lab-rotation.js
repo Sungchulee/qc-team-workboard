@@ -13,6 +13,14 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const isSME = (p) => p.job_role.includes('SME')
   const compliance = (p) => p.team.includes('컴플라이언스')
   const micro = (p) => p.team.includes('미생물')
+  const teamAllowed = (p, d, role) => {
+    if (!d.allowed_teams || (d.kind === 'equipment' && role === 'primary')) return true
+    return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
+      ['QC 공통', 'QC 전체'].includes(team) || team === p.team
+      || (team === '제품분석팀' && /^제품분석.*팀$/.test(p.team))
+      || (team === '제품분석팀 SME' && /^제품분석.*팀$/.test(p.team) && isSME(p))
+      || (team === '시험검체실 SME' && isSME(p)))
+  }
   const sameDuty = (d, id) => current.some((a) => a.duty_id === d.id && a.person_id === id)
   const workload = (id) => current.reduce((n, a) => {
     const d = dutyById.get(a.duty_id)
@@ -21,12 +29,12 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const pipetteCount = (id) => current.filter((a) => a.person_id === id && dutyById.get(a.duty_id)?.kind === 'pipette'
     && dutyById.get(a.duty_id)?.category === '일반QC').length
   const eligible = (p, d, role) => {
-    if (!available(p) || sameDuty(d, p.id) || (p.recommendation_excluded ?? p.job_role.includes('지원업무'))) return false
+    if (!available(p) || sameDuty(d, p.id) || !teamAllowed(p, d, role)
+      || (p.recommendation_excluded ?? p.job_role.includes('지원업무'))) return false
     if (d.kind === 'equipment') {
       if (role === 'primary') return isSME(p)
       if (!p.equipment_allowed || (p.level || 0) < Math.max(3, d.min_level) || compliance(p) || micro(p) || isSME(p)) return false
-      const teams = d.allowed_teams.replaceAll(' ', '').split(',')
-      return !d.allowed_teams || teams.includes(p.team) || (d.allowed_teams.includes('제품분석팀') && /^제품분석.*팀$/.test(p.team))
+      return true
     }
     if (d.kind === 'daily') {
       if (compliance(p)) return d.area.includes('3층') && d.area.includes('사무실') && d.category.includes('청소')
