@@ -36,19 +36,18 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const pipetteCount = (id) => current.filter((a) => a.person_id === id && dutyById.get(a.duty_id)?.kind === 'pipette'
     && dutyById.get(a.duty_id)?.category === '일반QC').length
   const eligible = (p, d, role) => {
-    if (!available(p) || sameDuty(d, p.id) || !teamAllowed(p, d, role) || !meetsLevel(p, d, role)
+    if (!available(p) || p.job_role !== '시험자' || sameDuty(d, p.id) || !teamAllowed(p, d, role) || !meetsLevel(p, d, role)
       || (['daily', 'equipment'].includes(d.kind) && micro(p) !== microDuty(d))
       || (p.recommendation_excluded ?? p.job_role.includes('지원업무'))) return false
     if (d.kind === 'equipment') {
-      if (role === 'primary') return isSME(p)
+      if (role === 'primary') return false // Existing primary SME assignments are retained separately; never auto-select a new primary.
       if (microDuty(d)) return p.equipment_allowed
       if (!p.equipment_allowed || compliance(p) || micro(p) || isSME(p)) return false
       return true
     }
     if (d.kind === 'daily') {
+      if (!p.daily_allowed) return false
       if (compliance(p)) return Boolean(d.allowed_teams.trim())
-      if (micro(p)) return p.daily_allowed || d.fixed_only
-      if (!d.fixed_only && (!p.daily_allowed || isSME(p) || p.job_role.includes('팀장'))) return false
       return true
     }
     if (d.kind === 'group') return p.group_allowed && !compliance(p) && !micro(p) && !isSME(p)
@@ -57,8 +56,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
       if (d.category !== '일반QC') return micro(p)
       return p.equipment_allowed && (p.level || 0) >= 3 && !compliance(p) && !micro(p) && !isSME(p) && pipetteCount(p.id) < 2
     }
-    return !compliance(p) || (d.kind === 'fixed' && d.fixed_only
-      && d.allowed_teams.split(',').map((team) => team.trim()).includes(p.team))
+    return d.kind === 'fixed' && !compliance(p)
+      && (p.daily_allowed || p.equipment_allowed || p.group_allowed)
   }
   const place = (d, role, slot, personId) => {
     if (personId) current.push({ duty_id: d.id, code: d.code, assignment_role: role, slot, person_id: personId })
