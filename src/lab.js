@@ -220,6 +220,7 @@ export function createLabManagement(supabase, currentProfile) {
           const d = dutiesById().get(a.duty_id), weight = dutyWeight(d, a.assignment_role)
           if (!d?.active || d.fixed_only || d.kind === 'fixed' || (d.kind === 'equipment' && a.assignment_role === 'primary') || weight <= 0) return []
           return group.filter((to) => to.id !== from.id && fromScore - personMetrics(to.id).score > weight
+            && (!(d.kind === 'daily' || (a.assignment_role === 'deputy' && isDailyEquipmentCheck(d))) || morningWork(to.id).length === 0)
             && isEligible(to, d, a.assignment_role, a.slot)).map((to) => ({ a, d, from, to, weight,
               remainingGap: Math.abs(fromScore - personMetrics(to.id).score - 2 * weight) }))
         }).sort((a, b) => a.remainingGap - b.remainingGap || personMetrics(a.to.id).score - personMetrics(b.to.id).score)
@@ -227,14 +228,41 @@ export function createLabManagement(supabase, currentProfile) {
       })
     }).sort((a, b) => b.score - b.median - (a.score - a.median)).slice(0, 5)
   }
+  const isDailyEquipmentCheck = (d) => d.kind === 'equipment'
+    && /일일\s*점검|매일\s*점검|\bpH\b|수분|저울|\bKF[-‐‑–_ ]?\d|\bBN[-‐‑–_ ]?\d/i.test(`${d.title} ${d.detail || ''}`)
+  const morningWork = (personId) => state.assignments.filter((a) => a.person_id === personId)
+    .map((a) => ({ a, d: dutiesById().get(a.duty_id) }))
+    .filter(({ a, d }) => d?.active && (d.kind === 'daily' || (a.assignment_role === 'deputy' && isDailyEquipmentCheck(d))))
+  function morningAdvice() {
+    const eligibleTesters = state.people.filter((p) => isAvailable(p) && roleCategory(p.job_role) === '시험자'
+      && !(p.recommendation_excluded ?? p.job_role.includes('지원업무')))
+    return eligibleTesters.map((from) => {
+      const duties = morningWork(from.id)
+      if (duties.length < 2) return null
+      const pool = eligibleTesters.filter((to) => to.id !== from.id && isMicro(to) === isMicro(from)
+        && morningWork(to.id).length === 0)
+      const moves = duties.filter(({ d }) => !d.fixed_only).flatMap(({ a, d }) => pool
+        .filter((to) => isEligible(to, d, a.assignment_role, a.slot))
+        .map((to) => ({ a, d, to })))
+        .sort((a, b) => personMetrics(a.to.id).score - personMetrics(b.to.id).score
+          || a.d.title.localeCompare(b.d.title, 'ko-KR'))
+      return { from, duties, move: moves[0] || null }
+    }).filter(Boolean).sort((a, b) => b.duties.length - a.duties.length || a.from.name.localeCompare(b.from.name, 'ko-KR'))
+  }
   function overview() {
     const assignedPeople = new Set(state.assignments.map((a) => a.person_id)).size
     const counts = TYPES.map((kind) => `<button class="lab-stat" data-lab-kind="${kind}"><small>${KINDS[kind]}</small><strong>${state.duties.filter((d) => d.kind === kind && d.active).length}</strong><span>업무 보기 →</span></button>`).join('')
     const gap = state.duties.filter((d) => d.active && d.kind !== 'group' && Array.from({ length: d.slots }, (_, i) => !assigned(d, roleOf(d), i + 1)).some(Boolean)).slice(0, 12)
     const advice = workloadAdvice()
+    const morning = morningAdvice()
+    const morningRows = morning.length ? morning.map(({ from, duties, move }) => {
+      const daily = duties.filter(({ d }) => d.kind === 'daily')
+      const equipment = duties.filter(({ d }) => d.kind === 'equipment')
+      return `<div class="lab-line"><span><b>${esc(from.name)} · 아침 시간대 ${duties.length}건 중복</b><br>${daily.length ? `아침업무 ${daily.length}건: ${daily.map(({ d }) => esc(d.title)).join(' · ')}` : ''}${daily.length && equipment.length ? '<br>' : ''}${equipment.length ? `장비 일일점검 ${equipment.length}건: ${equipment.map(({ d }) => esc(d.title)).join(' · ')}` : ''}${move ? `<br>이관 권고: ${esc(move.d.title)} → ${esc(move.to.name)} (${scoreText(personMetrics(move.to.id).score)}점)` : '<br>현재 적격한 이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.a.slot}" data-lab-role="${move.a.assignment_role}" data-lab-target="${move.to.id}">이관 검토</button>` : ''}</div>`
+    }).join('') : '<p>아침 시간대 중복 배정이 없습니다.</p>'
     return `<div class="lab-metrics"><div class="lab-stat"><small>등록 인원</small><strong>${state.people.length}</strong><span>업무 보유 ${assignedPeople}명</span></div><div class="lab-stat"><small>미배정 자리</small><strong>${gapCount()}</strong><span>초안 확인 필요</span></div><div class="lab-stat"><small>자격·재직 확인</small><strong>${issues().length}</strong><span>재배정 검토</span></div></div>
-      <div class="lab-kind-grid">${counts}</div>${roomSmeSection()}<section class="lab-panel"><h2>시험자 업무량 배정 권고</h2><p>재직 시험자만 비교합니다. 일반 이관·로테이션 추천 제외 인원은 빼고, 일반 QC와 미생물 시험자를 따로 비교합니다. 같은 구분의 가중치 중위값보다 25% 이상이면서 2점 이상 높은 경우 표시합니다.</p>${advice.length ? advice.map(({ from, score, median, move }) => `<div class="lab-line"><span><b>${esc(from.name)} · ${scoreText(score)}점</b> (시험자 중위값 ${scoreText(median)}점)${move ? `<br>${esc(move.d.area || '구역 미지정')} · ${esc(move.d.title)} (${scoreText(move.weight)}점) → ${esc(move.to.name)} · ${scoreText(personMetrics(move.to.id).score)}점 <small>이관 후 ${esc(from.name)} ${scoreText(score - move.weight)}점 / ${esc(move.to.name)} ${scoreText(personMetrics(move.to.id).score + move.weight)}점</small>` : '<br>현재 조건에 맞는 이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.a.slot}" data-lab-role="${move.a.assignment_role}" data-lab-target="${move.to.id}">이관 검토</button>` : ''}</div>`).join('') : '<p>현재 기준에서 업무량 권고 대상 시험자가 없습니다.</p>'}<p class="lab-muted">권고는 자동 배정이 아닙니다. 관리자 확인 후 이관을 확정해 주세요.</p></section>${admin ? `<div class="lab-panel lab-annual-actions"><div><h2>연간 배정 도구</h2><p>추천안을 먼저 확인하고 관리자 확정 후 저장합니다. 기기 부 담당은 전년과 다른 장비를 우선 배정합니다.</p></div><div><button class="secondary" data-lab-propose="fill">${state.year} 빈자리 자동 채우기</button>${!state.years.some((y) => y.year === state.year + 1) ? `<button class="primary" data-lab-propose="rotate">${state.year + 1} 전체 로테이션 미리보기</button>` : ''}</div></div>` : ''}<div class="lab-columns"><div class="lab-panel"><h2>검토할 빈자리</h2><p>엑셀 초안의 추천은 확정 배정이 아닙니다. 필요 인원과 적격성을 확인해 주세요.</p>${gap.length ? gap.map((d) => `<div class="lab-line"><span>${esc(d.code)} · ${esc(d.title)}</span>${admin ? `<button class="secondary" data-lab-open="${d.id}" data-lab-slot="${Array.from({ length: d.slots }, (_, i) => i + 1).find((i) => !assigned(d, roleOf(d), i))}">배정</button>` : ''}</div>`).join('') : '<p>빈자리가 없습니다.</p>'}</div>
-      <div class="lab-panel"><h2>인원 변동 확인</h2><p>배정이 아직 남은 삭제·휴직 인원과 소속·자격 불일치를 표시합니다. 해당 업무를 이관하면 목록에서 사라집니다.</p>${issues().slice(0, 12).map((a) => { const d = dutiesById().get(a.duty_id); return `<div class="lab-line"><span>${esc(name(a.person_id))} · ${esc(d.code)} ${esc(d.title)}<small> · ${esc(issueReason(a))}</small></span>${admin ? `<button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</div>` }).join('') || '<p>확인이 필요한 담당자가 없습니다.</p>'}</div></div>`
+      <div class="lab-kind-grid">${counts}</div>${roomSmeSection()}<section class="lab-panel"><h2>시험자 업무량 배정 권고</h2><p>재직 시험자만 비교합니다. 일반 이관·로테이션 추천 제외 인원은 빼고, 일반 QC와 미생물 시험자를 따로 비교합니다. 아침업무와 장비 일일점검을 같은 아침 시간대 업무로 계산하여 2건 이상이면 먼저 표시합니다. 가중치 권고는 같은 구분의 중위값보다 25% 이상이면서 2점 이상 높은 경우 표시합니다.</p><h3>아침 시간대 중복 배정</h3>${morningRows}<h3>가중치 이관 권고</h3>${advice.length ? advice.map(({ from, score, median, move }) => `<div class="lab-line"><span><b>${esc(from.name)} · ${scoreText(score)}점</b> (시험자 중위값 ${scoreText(median)}점)${move ? `<br>${esc(move.d.area || '구역 미지정')} · ${esc(move.d.title)} (${scoreText(move.weight)}점) → ${esc(move.to.name)} · ${scoreText(personMetrics(move.to.id).score)}점 <small>이관 후 ${esc(from.name)} ${scoreText(score - move.weight)}점 / ${esc(move.to.name)} ${scoreText(personMetrics(move.to.id).score + move.weight)}점</small>` : '<br>현재 조건에 맞는 이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.a.slot}" data-lab-role="${move.a.assignment_role}" data-lab-target="${move.to.id}">이관 검토</button>` : ''}</div>`).join('') : '<p>현재 기준에서 업무량 권고 대상 시험자가 없습니다.</p>'}<p class="lab-muted">권고는 자동 배정이 아닙니다. 관리자 확인 후 이관을 확정해 주세요.</p></section>${admin ? `<div class="lab-panel lab-annual-actions"><div><h2>연간 배정 도구</h2><p>추천안을 먼저 확인하고 관리자 확정 후 저장합니다. 기기 부 담당은 전년과 다른 장비를 우선 배정합니다.</p></div><div><button class="secondary" data-lab-propose="fill">${state.year} 빈자리 자동 채우기</button>${!state.years.some((y) => y.year === state.year + 1) ? `<button class="primary" data-lab-propose="rotate">${state.year + 1} 전체 로테이션 미리보기</button>` : ''}</div></div>` : ''}<div class="lab-columns"><div class="lab-panel"><h2>검토할 빈자리</h2><p>엑셀 초안의 추천은 확정 배정이 아닙니다. 필요 인원과 적격성을 확인해 주세요.</p>${gap.length ? gap.map((d) => `<div class="lab-line"><span>${esc(d.code)} · ${esc(d.title)}</span>${admin ? `<button class="secondary" data-lab-open="${d.id}" data-lab-slot="${Array.from({ length: d.slots }, (_, i) => i + 1).find((i) => !assigned(d, roleOf(d), i))}">배정</button>` : ''}</div>`).join('') : '<p>빈자리가 없습니다.</p>'}</div>
+      <div class="lab-panel"><h2>인원 변동 확인</h2><p>배정이 아직 남은 삭제·휴직 인원과 소속·자격 불일치를 표시합니다. 담당자 이관 또는 업무 수정을 할 수 있습니다. 해당 업무를 이관하면 목록에서 사라집니다.</p>${issues().slice(0, 12).map((a) => { const d = dutiesById().get(a.duty_id); return `<div class="lab-line"><span>${esc(name(a.person_id))} · ${esc(d.code)} ${esc(d.title)}<small> · ${esc(issueReason(a))}</small></span>${admin ? `<button class="secondary" data-lab-edit-duty="${d.id}">업무 수정</button><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</div>` }).join('') || '<p>확인이 필요한 담당자가 없습니다.</p>'}</div></div>`
   }
   function dutyRow(d) {
     const role = roleOf(d)
@@ -334,7 +362,7 @@ export function createLabManagement(supabase, currentProfile) {
     state.showArchivedHistory = false
     await load()
   }
-  const page = (heading, rows) => `<section class="lab-print-page ${rows.some((d) => d.kind === 'equipment') ? 'lab-print-equipment' : ''}"><h2>Q-Flow · ${state.year} ${esc(heading)}${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · 담당 변경 시 사이트의 변경이력 확인${rows.some((d) => d.kind === 'equipment') ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}${rows.some((d) => d.kind === 'daily') ? ' · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)' : ''}</p><table><thead><tr><th>ID</th><th>구역</th><th>업무</th><th>담당</th><th>주기</th></tr></thead><tbody>${rows.map((d) => d.areaHeader ? `<tr class="lab-print-area"><td colspan="5">${esc(d.areaHeader)}${d.continued ? ' (계속)' : ''}</td></tr>` : `<tr><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td>${esc(d.title)}</td><td>${d.kind === 'equipment' ? `정 ${esc(name(assigned(d, 'primary')?.person_id))} / 부 ` : ''}${Array.from({ length: d.slots }, (_, i) => esc(name(assigned(d, roleOf(d), i + 1)?.person_id))).join(' · ')}</td><td>${esc(dutyFrequency(d))}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 담당자 및 자격 확인'}</footer></section>`
+  const page = (heading, rows) => `<section class="lab-print-page lab-duty-print-page ${rows.some((d) => d.kind === 'equipment') ? 'lab-print-equipment' : ''}"><h2>Q-Flow · ${state.year} ${esc(heading)}${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())}${rows.some((d) => d.kind === 'equipment') ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}</p><table><thead><tr><th>ID</th><th>구역</th><th>업무</th><th>담당</th><th>주기</th></tr></thead><tbody>${rows.map((d) => d.kindHeader ? `<tr class="lab-print-kind"><td colspan="5">${esc(d.kindHeader)}</td></tr>` : d.areaHeader ? `<tr class="lab-print-area"><td colspan="5">${esc(d.areaHeader)}${d.continued ? ' (계속)' : ''}</td></tr>` : `<tr><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td>${esc(d.title)}</td><td>${d.kind === 'equipment' ? `정 ${esc(name(assigned(d, 'primary')?.person_id))} / 부 ` : ''}${Array.from({ length: d.slots }, (_, i) => esc(name(assigned(d, roleOf(d), i + 1)?.person_id))).join(' · ')}</td><td>${esc(dutyFrequency(d))}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 담당자 및 자격 확인'}</footer></section>`
   function printPersonCards() {
     return state.people.filter(isAvailable)
       .sort((a, b) => a.name.localeCompare(b.name, 'ko-KR') || String(a.source_code || '').localeCompare(String(b.source_code || '')))
@@ -351,33 +379,46 @@ export function createLabManagement(supabase, currentProfile) {
     const smeRows = roomSmeRows()
     const smePrintPage = state.roomSmesReady && smeRows.some((row) => row.sme_name || row.responsibilities)
       ? `<section class="lab-print-page lab-sme-print-page"><h2>Q-Flow · ${state.year} 실별 SME 정 담당 및 수행 업무${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 · 출력일 ${esc(today())} · 기기별 정 담당 배정과 별도</p><table><thead><tr><th>담당 실·구역</th><th>SME 정 담당</th><th>담당 업무 요약</th></tr></thead><tbody>${smeRows.map((row) => `<tr><td>${esc(row.room_name)}</td><td>${esc(row.sme_name || '미지정')}</td><td>${esc(row.responsibilities || '미작성')}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 확인'}</footer></section>` : ''
-    const dutyPages = TYPES.flatMap((kind) => {
-      const items = state.duties.filter((d) => d.active && d.kind === kind)
-      const groups = new Map()
-      for (const duty of items) {
-        const area = duty.area?.trim() || '구역 미지정'
-        if (!groups.has(area)) groups.set(area, [])
-        groups.get(area).push(duty)
+    const areaOf = (d) => d.area?.trim() || '구역 미지정'
+    const instrumentNumber = (d) => d.title.match(/\b([A-Z]{1,8})\s*[-‐‑–_]\s*(\d{3,5})\b/i)
+    const items = state.duties.filter((d) => d.active).sort((a, b) => {
+      const kindOrder = TYPES.indexOf(a.kind) - TYPES.indexOf(b.kind)
+      const areaOrder = areaOf(a).localeCompare(areaOf(b), 'ko-KR', { numeric: true })
+      if (kindOrder || areaOrder) return kindOrder || areaOrder
+      if (a.kind === 'equipment') {
+        const x = instrumentNumber(a), y = instrumentNumber(b)
+        if (x && y) {
+          const prefix = x[1].localeCompare(y[1], 'en', { sensitivity: 'base' })
+          if (prefix) return prefix
+          const number = Number(x[2]) - Number(y[2])
+          if (number) return number
+        } else if (x || y) return x ? -1 : 1
       }
-      const pages = []
-      let rows = []
-      const finishPage = () => { if (rows.length) { pages.push(rows); rows = [] } }
-      for (const [area, duties] of [...groups].sort(([a], [b]) => a.localeCompare(b, 'ko-KR', { numeric: true }))) {
-        duties.sort((a, b) => a.title.localeCompare(b.title, 'ko-KR', { numeric: true }) || a.code.localeCompare(b.code))
-        for (let offset = 0; offset < duties.length;) {
-          if (rows.length >= 41 || (offset === 0 && duties.length < 42 && duties.length + 1 > 42 - rows.length)) finishPage()
-          const count = Math.min(duties.length - offset, 41 - rows.length)
-          rows.push({ areaHeader: area, continued: offset > 0 }, ...duties.slice(offset, offset + count))
-          offset += count
-          if (offset < duties.length) finishPage()
-        }
+      return a.title.localeCompare(b.title, 'ko-KR', { numeric: true }) || a.code.localeCompare(b.code)
+    })
+    const maxDutyPages = smePrintPage ? 4 : 5
+    const groupCount = new Set(items.map((d) => `${d.kind}:\u0000${areaOf(d)}`)).size
+    const capacity = Math.max(1, Math.ceil((items.length + groupCount + TYPES.length + 2 * (maxDutyPages - 1)) / maxDutyPages))
+    const pages = []
+    let rows = [], lastKind = '', lastArea = '', previous = null
+    for (const d of items) {
+      if (rows.length >= capacity && pages.length < maxDutyPages - 1) {
+        pages.push(rows); rows = []; lastKind = ''; lastArea = ''
       }
-      finishPage()
-      return pages.map((rows, i) => page(`${KINDS[kind]} 배정표 · 구역별 (${i + 1}/${pages.length})`, rows))
-    }).join('')
+      const area = areaOf(d)
+      if (d.kind !== lastKind) { rows.push({ kindHeader: KINDS[d.kind] || d.kind }); lastKind = d.kind; lastArea = '' }
+      if (area !== lastArea) {
+        rows.push({ areaHeader: area, continued: previous?.kind === d.kind && areaOf(previous) === area })
+        lastArea = area
+      }
+      rows.push(d)
+      previous = d
+    }
+    if (rows.length) pages.push(rows)
+    const dutyPages = pages.map((rows, i) => page(`전체 배정표 (${i + 1}/${pages.length})`, rows)).join('')
     const cards = printPersonCards()
     const personPages = Array.from({ length: Math.ceil(cards.length / 12) }, (_, i) => `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 12)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p><div class="lab-print-people">${cards.slice(i * 12, i * 12 + 12).join('')}</div></section>`).join('')
-    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표에 실별 SME 담당·업무 요약 1장이 포함됩니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 인쇄합니다. 브라우저 인쇄 설정에서 A3·가로 방향을 선택해 주세요.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄 (1장)</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
+    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A3 세로 최대 5장(실별 SME 표 포함)에 인쇄합니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 A3 가로 인쇄합니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄 (1장)</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
   }
   function assignmentDialog() {
     return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form"><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />
