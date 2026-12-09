@@ -1,5 +1,6 @@
--- 일반 업무의 대상 역할은 시험자가 기본값입니다. 기기 정은 SME, 부는 시험자입니다.
--- 컴플라이언스팀이 대상 소속이면 해당 팀 SME도 기기 부 후보에 포함합니다.
+-- 기기 정은 대상 소속의 SME, 기기 부는 시험자에서 배정합니다.
+-- 컴플라이언스팀이 대상 소속이면 해당 팀 SME도 부 담당으로 허용합니다.
+-- 기존 배정 및 이력은 건드리지 않으며, 아침업무의 옛 중복 제한은 되살리지 않습니다.
 begin;
 create or replace function public.lab_role_category(p_role text) returns text
 language sql immutable set search_path = public as $$
@@ -20,11 +21,6 @@ language sql immutable set search_path = public as $$
       or (btrim(x.team) = '시험검체실 SME' and p_role like '%SME%')
   )
 $$;
-
-alter table public.lab_duties add column if not exists target_role text not null default '시험자';
-alter table public.lab_duties drop constraint if exists lab_duties_target_role_check;
-alter table public.lab_duties add constraint lab_duties_target_role_check
-  check (target_role in ('부서장','팀장','SME/중간관리자','시험자'));
 
 create or replace function public.lab_set_assignment(
   p_duty_id uuid, p_slot integer, p_role text, p_person_id uuid,
@@ -63,18 +59,14 @@ begin
       and (a.slot <> p_slot or a.assignment_role <> p_role)) then
       raise exception '같은 업무에 중복 배정할 수 없습니다';
     end if;
-    if d.kind <> 'equipment' and public.lab_role_category(p.job_role) <> d.target_role then
-      raise exception '이 업무의 배정 대상 역할은 %입니다', d.target_role;
-    end if;
     if d.kind = 'equipment' then
       if not public.lab_team_allowed(p.team, p.job_role, d.allowed_teams) then
-        raise exception '기기 정·부 담당의 대상 소속을 확인해 주세요';
-      end if;
+        raise exception '기기 정·부 담당은 대상 소속에서 지정해 주세요'; end if;
       if p_role = 'primary' then
         if public.lab_role_category(p.job_role) <> 'SME/중간관리자' then
-          raise exception '기기 정 담당은 지정된 소속의 SME/중간관리자만 배정할 수 있습니다'; end if;
+          raise exception '기기 정 담당은 SME/중간관리자만 지정할 수 있습니다'; end if;
         if (p.team like '%미생물%') <> (d.area like '%미생물%' and d.allowed_teams like '%미생물%') then
-          raise exception '미생물실 기기와 일반 기기의 대상 소속을 확인해 주세요'; end if;
+          raise exception '미생물실 장비는 미생물팀 SME만, 일반 장비는 일반 QC SME만 지정할 수 있습니다'; end if;
       elsif not (
         public.lab_role_category(p.job_role) = '시험자'
         or (p.team like '%컴플라이언스%' and d.allowed_teams like '%컴플라이언스%'
@@ -90,7 +82,7 @@ begin
     elsif d.kind = 'daily' then
       if p.team like '%미생물%' then
         if d.area not like '%미생물%' or d.allowed_teams not like '%미생물%'
-          or (d.target_role = '시험자' and not d.fixed_only and not p.daily_allowed) then
+          or (not d.fixed_only and not p.daily_allowed) then
           raise exception '미생물팀은 미생물실 전용 일일업무만 배정할 수 있습니다'; end if;
       elsif d.area like '%미생물%' and d.allowed_teams like '%미생물%' then
         raise exception '미생물실 전용 일일업무는 미생물팀만 배정할 수 있습니다';
@@ -100,20 +92,20 @@ begin
           or 'QC전체' = any(string_to_array(replace(d.allowed_teams,' ',''),','))
           or 'QC공통' = any(string_to_array(replace(d.allowed_teams,' ',''),','))
         ) then raise exception '컴플라이언스팀을 이 업무의 대상 소속에 포함해 주세요'; end if;
-      elsif d.target_role = '시험자' and not d.fixed_only and not p.daily_allowed then
+      elsif not d.fixed_only and (not p.daily_allowed or position('SME' in p.job_role) > 0 or p.job_role like '%팀장%') then
         raise exception '일일 참여 허용 여부를 확인해 주세요';
       end if;
     elsif d.kind = 'group' then
-      if (d.target_role = '시험자' and not p.group_allowed)
-        or p.team like '%미생물%' or p.team like '%컴플라이언스%' then
+      if not p.group_allowed or p.team like '%미생물%' or p.team like '%컴플라이언스%'
+        or position('SME' in p.job_role) > 0 or p.job_role like '%팀장%' then
         raise exception '조별 참여 허용 여부를 확인해 주세요'; end if;
       if exists (select 1 from public.lab_assignments a join public.lab_duties x on x.id = a.duty_id
         where a.person_id = p.id and x.year = d.year and x.kind = 'group' and x.id <> d.id) then
         raise exception '한 해에 두 조에 소속될 수 없습니다'; end if;
     elsif d.kind = 'pipette' then
       if d.category = '일반QC' then
-        if (d.target_role = '시험자' and not p.equipment_allowed) or coalesce(p.level,0) < 3
-          or p.team like '%미생물%' or p.team like '%컴플라이언스%' then
+        if not p.equipment_allowed or coalesce(p.level,0) < 3 or p.team like '%미생물%'
+          or p.team like '%컴플라이언스%' or position('SME' in p.job_role) > 0 then
           raise exception '일반 QC 피펫은 Level 3 이상 적격 시험자만 가능합니다'; end if;
         select count(*) into n from public.lab_assignments a join public.lab_duties x on x.id = a.duty_id
           where a.person_id = p.id and x.year = d.year and x.kind = 'pipette'
@@ -142,34 +134,4 @@ begin
 end;
 $$;
 
--- 기존 유형 변경 RPC도 같은 역할 값을 저장합니다. 배정/이력 처리 방식은 그대로 유지합니다.
-do $migration$
-declare old_sql text; new_sql text;
-begin
-  old_sql := pg_get_functiondef('public.lab_change_duty_kind(uuid,jsonb,text,date)'::regprocedure);
-  if position('target_role = ' in old_sql) = 0 then
-    new_sql := replace(old_sql,
-      'fixed_only = (p_values->>''fixed_only'')::boolean,',
-      'target_role = coalesce(p_values->>''target_role'', ''시험자''),' || chr(10) ||
-      '    fixed_only = (p_values->>''fixed_only'')::boolean,');
-    if new_sql = old_sql then raise exception '업무 유형 변경 함수의 역할 설정 위치를 찾지 못했습니다'; end if;
-    execute new_sql;
-  end if;
-
-  old_sql := pg_get_functiondef('public.lab_create_annual_plan(integer,integer,jsonb)'::regprocedure);
-  if position('active,target_role' in old_sql) = 0 then
-    new_sql := replace(old_sql,
-      'slot_weights,allowed_teams,fixed_only,active)',
-      'slot_weights,allowed_teams,fixed_only,active,target_role)');
-    new_sql := replace(new_sql,
-      'slot_weights,allowed_teams,fixed_only,active' || chr(10) || '  from public.lab_duties',
-      'slot_weights,allowed_teams,fixed_only,active,target_role' || chr(10) || '  from public.lab_duties');
-    if new_sql = old_sql or position('active,target_role)' in new_sql) = 0
-      or position('active,target_role' || chr(10) || '  from public.lab_duties' in new_sql) = 0 then
-      raise exception '연간 계획 복사 함수의 역할 설정 위치를 찾지 못했습니다';
-    end if;
-    execute new_sql;
-  end if;
-end;
-$migration$;
 commit;

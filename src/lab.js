@@ -36,7 +36,7 @@ const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 export function createLabManagement(supabase, currentProfile) {
-  const state = { people: [], duties: [], assignments: [], events: [], years: [], roomSmes: [], roomSmesReady: true, slotWeightsReady: false, dutyRolesReady: false, year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personSearch: '', showInactiveDuties: false, showArchivedHistory: false, personId: '', personFilter: '시험자', selectedPersonIds: new Set(), loaded: false, error: '', notice: '', showHidden: false, proposal: null }
+  const state = { people: [], duties: [], assignments: [], events: [], years: [], roomSmes: [], roomSmesReady: true, slotWeightsReady: false, year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personSearch: '', showInactiveDuties: false, showArchivedHistory: false, personId: '', personFilter: '시험자', selectedPersonIds: new Set(), loaded: false, error: '', notice: '', showHidden: false, proposal: null }
   const root = document.querySelector('#labTrack')
   const admin = currentProfile.role === 'admin'
   const guest = currentProfile.role === 'guest'
@@ -45,8 +45,6 @@ export function createLabManagement(supabase, currentProfile) {
   const dutiesById = () => new Map(state.duties.map((d) => [d.id, d]))
   const name = (id) => peopleById().get(id)?.name || '미배정'
   const roleOf = (d) => d.kind === 'equipment' ? 'deputy' : d.kind === 'group' ? 'member' : 'primary'
-  const targetRole = (d, assignmentRole) => d.kind === 'equipment'
-    ? (assignmentRole === 'primary' ? 'SME/중간관리자' : '시험자') : (d.target_role || '시험자')
   const groupTasks = (print = false) => `<div class="lab-group-tasks ${print ? 'lab-group-tasks-print' : ''}"><b>조편성 인원 공통 수행업무</b><div>${GROUP_TASKS.map(([task, frequency]) => `<span><strong>${esc(task)}</strong> · ${esc(frequency)}</span>`).join('')}</div></div>`
   const assigned = (d, role, slot = 1) => state.assignments.find((a) => a.duty_id === d.id && a.assignment_role === role && a.slot === slot)
   const dutyWeight = (d, role, slot = 1) => d?.kind === 'equipment' && role === 'primary' ? 0
@@ -91,23 +89,22 @@ export function createLabManagement(supabase, currentProfile) {
     if (!isAvailable(p) || !teamAllowed(p, d, role) || !meetsLevel(p, d, role)) return false
     if (['daily', 'equipment'].includes(d.kind) && isMicro(p) !== isMicroDuty(d)) return false
     if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id && (a.slot !== slot || a.assignment_role !== role))) return false
-    if (roleCategory(p.job_role) !== targetRole(d, role) && !complianceDeputy(p, d, role)) return false
-    const tester = targetRole(d, role) === '시험자'
-    if (d.kind === 'equipment' && role === 'primary') return true
+    if (d.kind === 'equipment' && role === 'primary') return roleCategory(p.job_role) === 'SME/중간관리자'
+    if (roleCategory(p.job_role) !== '시험자' && !complianceDeputy(p, d, role)) return false
     if (d.kind === 'equipment') {
-      if (isMicroDuty(d)) return !tester || p.equipment_allowed
+      if (isMicroDuty(d)) return p.equipment_allowed
       return (p.equipment_allowed || complianceDeputy(p, d, role)) && !isMicro(p)
     }
     if (d.kind === 'daily') {
-      if (tester && !p.daily_allowed) return false
+      if (!p.daily_allowed) return false
       if (isCompliance(p)) return Boolean(d.allowed_teams.trim())
       return true
     }
-    if (d.kind === 'group') return (!tester || p.group_allowed) && !isCompliance(p) && !isMicro(p)
+    if (d.kind === 'group') return p.group_allowed && !isCompliance(p) && !isMicro(p)
       && !state.assignments.some((a) => a.person_id === p.id && state.duties.some((x) => x.id === a.duty_id && x.kind === 'group' && x.id !== d.id))
     if (d.kind === 'pipette') {
       if (d.category !== '일반QC') return isMicro(p)
-      return (!tester || p.equipment_allowed) && p.level >= 3 && !isCompliance(p) && !isMicro(p)
+      return p.equipment_allowed && p.level >= 3 && !isCompliance(p) && !isMicro(p)
         && state.assignments.filter((a) => a.person_id === p.id && a.duty_id !== d.id && state.duties.some((x) => x.id === a.duty_id && x.kind === 'pipette' && x.category === '일반QC')).length < 2
     }
     return !isCompliance(p) || (d.kind === 'fixed' && d.fixed_only
@@ -136,7 +133,7 @@ export function createLabManagement(supabase, currentProfile) {
   async function load() {
     root.innerHTML = '<div class="loading">시험실관리 자료를 불러오는 중입니다…</div>'
     try {
-      const [people, duties, assignments, events, years, roomSmesResult, roomSmeSummaryReady, slotWeightsReady, dutyRolesReady] = await Promise.all([
+      const [people, duties, assignments, events, years, roomSmesResult, roomSmeSummaryReady, slotWeightsReady] = await Promise.all([
         readAll('lab_people', (q) => q.order(guest ? 'name' : 'source_code')),
         readAll('lab_duties', (q) => q.eq('year', state.year).order('code')),
         readAll('lab_assignments', (q) => q.order('id')),
@@ -147,8 +144,6 @@ export function createLabManagement(supabase, currentProfile) {
         supabase.from(readableTable('lab_room_smes')).select('responsibilities').limit(1)
           .then(({ error }) => !error, () => false),
         supabase.from(readableTable('lab_duties')).select('slot_weights').limit(1)
-          .then(({ error }) => !error, () => false),
-        supabase.from('lab_duties').select('target_role').limit(1)
           .then(({ error }) => !error, () => false),
       ])
       state.people = people
@@ -162,7 +157,6 @@ export function createLabManagement(supabase, currentProfile) {
       state.roomSmes = roomSmesResult.data
       state.roomSmesReady = roomSmesResult.ready && roomSmeSummaryReady
       state.slotWeightsReady = slotWeightsReady
-      state.dutyRolesReady = admin && dutyRolesReady
       state.published = years.find((y) => y.year === state.year)?.is_published || false
       state.error = ''
       state.loaded = true
@@ -481,8 +475,7 @@ export function createLabManagement(supabase, currentProfile) {
     return `<dialog id="labDutyDialog" class="lab-dialog"><form id="labDutyForm" class="form"><h2 id="labDutyHeading">부업무 등록</h2>
       <input name="id" type="hidden" /><label>업무 ID<input name="code" maxlength="60" required readonly /><small>업무 유형과 운영 연도로 자동 부여됩니다. 등록 후에는 변경되지 않습니다.</small></label>
       <label>업무 유형<select name="kind">${TYPES.map((k) => `<option value="${k}">${KINDS[k]}</option>`).join('')}</select><small>유형을 바꿔도 기존 업무 ID는 유지됩니다. 배정된 담당자는 해제한 뒤 새 유형으로 다시 지정합니다.</small></label>
-      ${state.dutyRolesReady ? `<label id="labTargetRoleField">배정 대상 역할<select name="target_role">${ROLES.map((role) => `<option value="${role}" ${role === '시험자' ? 'selected' : ''}>${role}</option>`).join('')}</select><small>기본값은 시험자입니다. 담당 변경 후보는 선택한 역할에 맞춰 표시됩니다.</small></label>
-      <p id="labEquipmentRoleNote" class="lab-muted" hidden>기기 정 담당은 지정 소속의 SME/중간관리자, 부 담당은 시험자에서 선택합니다. 컴플라이언스팀을 대상으로 지정하면 해당 팀의 SME/중간관리자도 부 담당 후보에 포함됩니다.</p>` : ''}
+      <p id="labEquipmentRoleNote" class="lab-muted" hidden>기기 정 담당은 지정 소속의 SME/중간관리자, 부 담당은 시험자에서 선택합니다. 컴플라이언스팀을 대상으로 지정하면 해당 팀의 SME/중간관리자도 부 담당 후보에 포함됩니다.</p>
       <label>업무명<input name="title" maxlength="200" required /></label><label>구역<input name="area" maxlength="100" placeholder="예: 2층 이화학시험실" /></label>
       <label>세부 분류<input name="category" maxlength="80" placeholder="청소/정리, 일반QC 등" /><small>아침업무 유형은 청소·정리·검토를 포함합니다. 기존 세부 분류는 청소/정리로 유지됩니다.</small></label>
       <label>수행 주기<input name="frequency" maxlength="100" placeholder="매일 아침 / 월 1회" /><small>기기 정·부 업무는 시험기기 인수인계 자료 및 시험기기 LIMS 관리 참고로 통일됩니다.</small></label>
@@ -553,9 +546,6 @@ export function createLabManagement(supabase, currentProfile) {
       if (d) form.elements[key].value = d[key] ?? ''
     }
     if (state.slotWeightsReady) form.elements.slot_weights.value = Object.entries(d?.slot_weights || {}).map(([slot, weight]) => `${slot}:${weight}`).join(', ')
-    if (state.dutyRolesReady) {
-      form.elements.target_role.value = d?.target_role || '시험자'
-    }
     if (!d || copy) form.elements.code.value = nextDutyCode(form.elements.kind.value)
     const selectedTeams = new Set((d?.allowed_teams || '').split(',').map((team) => team.trim()))
     const standard = new Set(DUTY_TEAMS.map(([value]) => value))
@@ -574,10 +564,7 @@ export function createLabManagement(supabase, currentProfile) {
   function syncDailyFields(form) {
     const daily = form.elements.kind.value === 'daily'
     const equipment = form.elements.kind.value === 'equipment'
-    if (state.dutyRolesReady) {
-      form.querySelector('#labTargetRoleField').hidden = equipment
-      form.querySelector('#labEquipmentRoleNote').hidden = !equipment
-    }
+    form.querySelector('#labEquipmentRoleNote').hidden = !equipment
     form.elements.category.readOnly = daily
     if (daily) form.elements.category.value = '청소/정리'
     form.elements.frequency.readOnly = equipment
@@ -632,9 +619,6 @@ export function createLabManagement(supabase, currentProfile) {
     payload.fixed_only = data.get('fixed_only') === 'on'
     payload.active = data.get('active') === 'on'
     payload.kind = selectedKind
-    if (state.dutyRolesReady) {
-      payload.target_role = selectedKind === 'equipment' ? '시험자' : String(data.get('target_role'))
-    }
     if (!id) { payload.year = state.year; payload.code = nextDutyCode(selectedKind) }
     const changingKind = Boolean(id && state.duties.find((d) => d.id === id)?.kind !== selectedKind)
     const assignedPeople = id ? state.assignments.filter((a) => a.duty_id === id) : []
@@ -697,7 +681,7 @@ export function createLabManagement(supabase, currentProfile) {
     const eligibleIds = new Set(options.map((p) => p.id))
     const currentIneligible = a && !eligibleIds.has(a.person_id)
     const roleLabel = d.kind === 'equipment' && role === 'deputy' && d.allowed_teams.split(',').some((team) => team.trim().includes('컴플라이언스'))
-      ? '시험자 + 컴플라이언스팀 SME/중간관리자' : targetRole(d, role)
+      ? '시험자 + 컴플라이언스팀 SME/중간관리자' : d.kind === 'equipment' && role === 'primary' ? 'SME/중간관리자' : '시험자'
     dialog.querySelector('#labAssignFrom').textContent = `배정 대상: ${roleLabel} · 현재 담당: ${name(a?.person_id)}${currentIneligible ? ' · 현재 설정의 자격 조건에 맞지 않아 후보에서 제외됨' : ''}`
     form.elements.person_id.innerHTML = `${target && !eligibleIds.has(target) ? '<option value="__select__" disabled>적격한 새 담당자를 선택해 주세요</option>' : ''}<option value="">미배정으로 변경</option>${options.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.team)}${d.kind === 'equipment' && role === 'deputy' ? ` · Level ${p.level ?? '미정'}` : ''} · ${personMetrics(p.id).count}건 · ${scoreText(personMetrics(p.id).score)}점</option>`).join('')}`
     form.elements.person_id.value = target && !eligibleIds.has(target) ? '__select__' : target
