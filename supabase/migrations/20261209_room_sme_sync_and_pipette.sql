@@ -196,6 +196,14 @@ begin
     if new_sql = old_sql then raise exception '피펫 업무 분기 자체를 찾지 못했습니다. 현재 배정 함수 정의를 확인해 주세요'; end if;
     execute new_sql;
   end if;
+
+  -- 삭제된 피펫은 배정 이력이 남아도 현재 보유 2건 제한에 포함하지 않습니다.
+  old_sql := pg_get_functiondef('public.lab_set_assignment(uuid,integer,text,uuid,text,date)'::regprocedure);
+  new_sql := regexp_replace(old_sql,
+    'x[.]category[[:space:]]*=[[:space:]]*''일반QC''[[:space:]]+and[[:space:]]+x[.]id[[:space:]]*<>[[:space:]]*d[.]id',
+    'x.category = ''일반QC'' and x.active and x.id <> d.id', 'i');
+  if new_sql <> old_sql then execute new_sql; end if;
+
 end;
 $migration$;
 
