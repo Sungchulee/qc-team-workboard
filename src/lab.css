@@ -100,6 +100,7 @@
 .lab-dialog .form h2 { margin: 0; }
 .lab-dialog .form p { margin: 0; color: #475569; font-size: 13px; }
 .lab-dialog label { display: grid; gap: 5px; font-size: 13px; }
+.lab-dialog [hidden] { display: none !important; }
 .lab-level-field { display: grid; gap: 5px; font-size: 13px; }
 .lab-level-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .lab-level-options label { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; cursor: pointer; }
