@@ -82,6 +82,10 @@
 .lab-person-detail > div { margin: 12px 0; }
 .lab-person-detail ul { padding-left: 19px; margin: 4px 0; line-height: 1.5; font-size: 12px; }
 .lab-person-detail li small, .lab-muted { color: #64748b; }
+.lab-group-tasks { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid #bfdbfe; border-radius: 8px; background: #f3f8ff; font-size: 12px; }
+.lab-group-tasks > b { display: block; margin-bottom: 6px; color: #174ca3; }
+.lab-group-tasks > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 5px 12px; }
+.lab-group-tasks strong { color: #243b53; }
 .lab-recommendations { padding: 12px; border: 1px solid #bfdbfe; border-radius: 9px; background: #f0f7ff; }
 .lab-recommendation-list { max-height: 420px; overflow: auto; }
 .lab-recommendation-list h4 { margin: 16px 0 6px; font-size: 13px; color: #1e3a5f; }
@@ -144,6 +148,13 @@
   .lab-duty-print-page thead { display: table-header-group; }
   .lab-duty-print-page tr, .lab-sme-print-page tr { break-inside: avoid; page-break-inside: avoid; }
   .lab-duty-print-page .lab-print-kind, .lab-duty-print-page .lab-print-area { break-after: avoid-page; page-break-after: avoid; }
+  .lab-print-group-tasks { break-after: avoid-page; page-break-after: avoid; }
+  .lab-group-tasks-print { margin: 0; padding: 0; border: 0; background: white; color: #111827; font-size: 7pt; }
+  .lab-group-tasks-print > b { margin-bottom: 1mm; color: #111827; }
+  .lab-group-tasks-print > div { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5mm 3mm; }
+  .lab-person-print-page .lab-group-tasks-print { margin: 0 0 2mm; padding: 1mm; border: .3mm solid #cbd5e1; }
+  .lab-person-print-page .lab-group-tasks-print > div { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .lab-print-group-tasks td { padding: 1mm !important; }
   .lab-duty-print-page th:nth-child(1) { width: 9%; } .lab-duty-print-page th:nth-child(2) { width: 15%; }
   .lab-duty-print-page th:nth-child(3) { width: 31%; } .lab-duty-print-page th:nth-child(4) { width: 22%; }
   .lab-duty-print-page th:nth-child(5) { width: 23%; }
