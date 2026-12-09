@@ -194,7 +194,8 @@ export function createLabManagement(supabase, currentProfile) {
     if (!teamAllowed(p, d, a.assignment_role)) return '업무 대상 소속과 불일치'
     if (['daily', 'equipment'].includes(d.kind) && isMicro(p) !== isMicroDuty(d)) return '미생물실 전용·일반 QC 업무 구분 확인'
     if (!meetsLevel(p, d, a.assignment_role)) return `Level ${p.level ?? '미정'} · 최소 Level ${minimumLevel(d) ?? 3} 미달`
-    if (d.kind === 'equipment' && a.assignment_role === 'deputy' && !p.equipment_allowed) return '기기 부 담당 참여 허용 확인'
+    if (d.kind === 'equipment' && a.assignment_role === 'deputy' && !p.equipment_allowed
+      && !complianceDeputy(p, d, a.assignment_role)) return '기기 부 담당 참여 허용 확인'
     return ''
   }
   const issues = () => state.assignments.filter((a) => issueReason(a))
@@ -289,7 +290,7 @@ export function createLabManagement(supabase, currentProfile) {
     const role = roleOf(d)
     const cell = (r, slot) => { const a = assigned(d, r, slot); const p = a && peopleById().get(a.person_id)
       return `<span class="lab-assignee ${p && !isAvailable(p) ? 'lab-invalid' : ''}">${p ? esc(p.name) : '<em>미배정</em>'}</span>${admin ? `<button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${slot}" data-lab-role="${r}">${a ? '변경' : '배정'}</button>` : ''}` }
-    return `<tr class="${d.active ? '' : 'lab-disabled'}"><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td><b>${esc(d.title)}</b><small>${d.kind === 'equipment' ? `가중치 정 0점 · 부 ${scoreText(dutyWeight(d, 'deputy'))}점` : `가중치 ${scoreText(dutyWeight(d))}점`}${slotWeightText(d) ? ` · 자리별 ${esc(slotWeightText(d))}` : ''} · 최소 Level ${d.min_level ?? '미정'} · ${esc(d.category)}${d.detail ? ` · ${esc(d.detail)}` : ''}${d.kind === 'equipment' ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}</small></td>
+    return `<tr class="${d.active ? '' : 'lab-disabled'}"><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td><b>${esc(d.title)}</b><small>${d.kind === 'equipment' ? `가중치 정 0점 · 부 ${scoreText(dutyWeight(d, 'deputy'))}점` : `가중치 ${scoreText(dutyWeight(d))}점`}${slotWeightText(d) ? ` · 자리별 ${esc(slotWeightText(d))}` : ''} · ${d.kind === 'equipment' ? '부 담당 최소 Level' : '최소 Level'} ${d.min_level ?? '미정'} · ${esc(d.category)}${d.detail ? ` · ${esc(d.detail)}` : ''}${d.kind === 'equipment' ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}</small></td>
       <td>${esc(dutyFrequency(d))}${admin ? `<button class="lab-edit" data-lab-edit-duty="${d.id}">업무 수정</button><button class="lab-edit" data-lab-copy-duty="${d.id}">복사해 등록</button>` : ''}</td><td>${d.kind === 'equipment' ? `<div class="lab-assignment">정 ${cell('primary', 1)}</div>` : ''}
       ${Array.from({ length: d.slots }, (_, i) => `<div class="lab-assignment">${d.kind === 'equipment' ? '부 ' : d.slots > 1 ? `${i + 1} ` : ''}${cell(role, i + 1)}</div>`).join('')}</td></tr>`
   }
@@ -482,7 +483,7 @@ export function createLabManagement(supabase, currentProfile) {
       <label>가중치 (점)<input name="weight" type="number" min="0" max="100" step="0.01" required value="1" /><small>기존 업무는 기본 1점이며, 변경하면 담당자 합계에 즉시 반영됩니다.</small></label>
       ${state.slotWeightsReady ? '<label>순번별 가중치 (선택)<input name="slot_weights" placeholder="예: 1:0.3, 2:0.2" /><small>담당 순번별 점수가 다른 경우만 입력합니다. 빈칸은 위 기본 가중치를 적용합니다.</small></label>' : ''}
       <label>필요 인원<input name="slots" type="number" min="1" max="30" required value="1" /></label>
-      <div class="lab-level-field"><span>업무 최소 Level</span><div class="lab-level-options"><label><input type="radio" name="min_level" value="" checked />미정</label>${[1,2,3,4].map((level) => `<label><input type="radio" name="min_level" value="${level}" />Level ${level}</label>`).join('')}</div><small>새 업무는 미정이 기본값입니다. 업무별로 선택하고 언제든 수정할 수 있습니다.</small></div>
+      <div class="lab-level-field"><span>업무 최소 Level</span><div class="lab-level-options"><label><input type="radio" name="min_level" value="" checked />미정</label>${[1,2,3,4].map((level) => `<label><input type="radio" name="min_level" value="${level}" />Level ${level}</label>`).join('')}</div><small id="labMinLevelHelp">새 업무는 미정이 기본값입니다. 업무별로 선택하고 언제든 수정할 수 있습니다.</small></div>
       <div class="lab-team-picker"><span>대상 소속 (여러 팀 선택 가능)</span><details><summary>소속 선택</summary><div>${DUTY_TEAMS.map(([value, label]) => `<label><input type="checkbox" name="allowed_teams" value="${esc(value)}" />${esc(label)}</label>`).join('')}<div id="labLegacyTeams"></div></div></details><small>미생물실 아침·일일/기기 업무는 구역에 ‘미생물’을 입력하고 미생물분석팀만 선택해 주세요. 일반 QC 아침·일일/기기 업무는 미생물팀을 배정할 수 없습니다.</small></div>
       <label>상세 내용<textarea name="detail" maxlength="2000"></textarea></label>
       <label class="lab-check"><input name="fixed_only" type="checkbox" /> 지정 고정업무 (일반 자동 추천 제외)</label>
@@ -565,6 +566,9 @@ export function createLabManagement(supabase, currentProfile) {
     const daily = form.elements.kind.value === 'daily'
     const equipment = form.elements.kind.value === 'equipment'
     form.querySelector('#labEquipmentRoleNote').hidden = !equipment
+    form.querySelector('#labMinLevelHelp').textContent = equipment
+      ? '기기 정 담당은 Level 제한 없이 지정 소속의 SME/중간관리자 중에서 선택합니다. 이 최소 Level은 부 담당에게만 적용됩니다.'
+      : '새 업무는 미정이 기본값입니다. 업무별로 선택하고 언제든 수정할 수 있습니다.'
     form.elements.category.readOnly = daily
     if (daily) form.elements.category.value = '청소/정리'
     form.elements.frequency.readOnly = equipment
@@ -681,7 +685,7 @@ export function createLabManagement(supabase, currentProfile) {
     const eligibleIds = new Set(options.map((p) => p.id))
     const currentIneligible = a && !eligibleIds.has(a.person_id)
     const roleLabel = d.kind === 'equipment' && role === 'deputy' && d.allowed_teams.split(',').some((team) => team.trim().includes('컴플라이언스'))
-      ? '시험자 + 컴플라이언스팀 SME/중간관리자' : d.kind === 'equipment' && role === 'primary' ? 'SME/중간관리자' : '시험자'
+      ? '시험자 + 컴플라이언스팀 SME/중간관리자' : d.kind === 'equipment' && role === 'primary' ? 'SME/중간관리자 (Level 제한 없음)' : '시험자'
     dialog.querySelector('#labAssignFrom').textContent = `배정 대상: ${roleLabel} · 현재 담당: ${name(a?.person_id)}${currentIneligible ? ' · 현재 설정의 자격 조건에 맞지 않아 후보에서 제외됨' : ''}`
     form.elements.person_id.innerHTML = `${target && !eligibleIds.has(target) ? '<option value="__select__" disabled>적격한 새 담당자를 선택해 주세요</option>' : ''}<option value="">미배정으로 변경</option>${options.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.team)}${d.kind === 'equipment' && role === 'deputy' ? ` · Level ${p.level ?? '미정'}` : ''} · ${personMetrics(p.id).count}건 · ${scoreText(personMetrics(p.id).score)}점</option>`).join('')}`
     form.elements.person_id.value = target && !eligibleIds.has(target) ? '__select__' : target
