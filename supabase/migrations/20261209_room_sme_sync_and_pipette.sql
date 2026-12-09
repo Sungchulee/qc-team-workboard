@@ -181,14 +181,14 @@ begin
   end if;
 
   old_sql := pg_get_functiondef('public.lab_set_assignment(uuid,integer,text,uuid,text,date)'::regprocedure);
-  if position('피펫 교정담당은 기기 부 참여 허용' in old_sql) = 0 then
+  if position('피펫 교정담당은 대상 소속과 기기 부 참여 허용' in old_sql) = 0 then
     new_sql := replace(old_sql,
       'elsif p.team not like ''%미생물%'' then' || chr(10) ||
       '        raise exception ''미생물 피펫은 해당 팀에서 지정해 주세요'';',
       'elsif d.category like ''%미생물%'' or (d.area like ''%미생물%'' and d.allowed_teams like ''%미생물%'') then'
         || chr(10) || '        if p.team not like ''%미생물%'' then raise exception ''미생물 피펫은 해당 팀에서 지정해 주세요''; end if;'
-        || chr(10) || '      elsif not p.equipment_allowed then'
-        || chr(10) || '        raise exception ''피펫 교정담당은 기기 부 참여 허용 인원만 지정해 주세요'';');
+        || chr(10) || '      elsif not p.equipment_allowed or not public.lab_room_team_matches(p.team,p.job_role,d.allowed_teams) then'
+        || chr(10) || '        raise exception ''피펫 교정담당은 대상 소속과 기기 부 참여 허용을 확인해 주세요'';');
     if new_sql = old_sql then raise exception '피펫 배정 함수의 기존 미생물 전용 분기를 찾지 못했습니다'; end if;
     execute new_sql;
   end if;
