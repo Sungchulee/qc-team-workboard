@@ -11,6 +11,10 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const priorFor = (d, role, slot) => prior.get(key(d, role, slot)) || null
   const available = (p) => p && !p.is_hidden && p.employment === '재직'
   const isSME = (p) => p.job_role.includes('SME')
+  const roleCategory = (role) => /부서장/.test(role) ? '부서장' : /팀장/.test(role) ? '팀장'
+    : /SME|중간관리자|코디네이터/.test(role) ? 'SME/중간관리자' : '시험자'
+  const requiredRole = (d, role) => d.kind === 'equipment'
+    ? (role === 'primary' ? 'SME/중간관리자' : '시험자') : (d.target_role || '시험자')
   const compliance = (p) => p.team.includes('컴플라이언스')
   const micro = (p) => p.team.includes('미생물')
   const microDuty = (d) => ['daily', 'equipment'].includes(d.kind) && d.area.includes('미생물')
@@ -20,7 +24,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
     || ((d.kind !== 'pipette' || d.category !== '일반QC' || (Number(p.level) || 0) >= 3)
       && (d.min_level == null || (Number(p.level) || 0) >= Number(d.min_level)))
   const teamAllowed = (p, d, role) => {
-    if (!d.allowed_teams || (d.kind === 'equipment' && role === 'primary' && !microDuty(d))) return true
+    if (!d.allowed_teams) return true
     return d.allowed_teams.split(',').map((team) => team.trim()).some((team) =>
       ['QC 공통', 'QC 전체'].includes(team) || team === p.team
       || (team === '제품분석팀' && /^제품분석.*팀$/.test(p.team))
@@ -37,7 +41,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const pipetteCount = (id) => current.filter((a) => a.person_id === id && dutyById.get(a.duty_id)?.kind === 'pipette'
     && dutyById.get(a.duty_id)?.category === '일반QC').length
   const eligible = (p, d, role) => {
-    if (!available(p) || p.job_role !== '시험자' || sameDuty(d, p.id) || !teamAllowed(p, d, role) || !meetsLevel(p, d, role)
+    if (!available(p) || requiredRole(d, role) !== '시험자' || roleCategory(p.job_role) !== '시험자'
+      || sameDuty(d, p.id) || !teamAllowed(p, d, role) || !meetsLevel(p, d, role)
       || (['daily', 'equipment'].includes(d.kind) && micro(p) !== microDuty(d))
       || (p.recommendation_excluded ?? p.job_role.includes('지원업무'))) return false
     if (d.kind === 'equipment') {
@@ -73,7 +78,7 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
     return entries
   })
   // Changing-room access is not yet in the online personnel master; retain its known assignee.
-  const fixed = (x) => x.duty.fixed_only || microDuty(x.duty)
+  const fixed = (x) => requiredRole(x.duty, x.role) !== '시험자' || x.duty.fixed_only || microDuty(x.duty)
     || (x.duty.kind === 'pipette' && x.duty.category !== '일반QC')
     || ['DY-001','DY-002'].includes(x.duty.code)
     || (x.duty.kind === 'equipment' && x.role === 'primary')
@@ -88,11 +93,12 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
       const id = priorFor(x.duty, x.role, x.slot)
       const p = byId.get(id)
       const keepExistingPrimary = x.duty.kind === 'equipment' && x.role === 'primary' && available(p)
-        && micro(p) === microDuty(x.duty)
+        && micro(p) === microDuty(x.duty) && roleCategory(p.job_role) === requiredRole(x.duty, x.role)
       const keepExistingFixed = (x.duty.fixed_only || microDuty(x.duty)
         || (x.duty.kind === 'pipette' && x.duty.category !== '일반QC')
-        || ['DY-001','DY-002'].includes(x.duty.code))
+        || ['DY-001','DY-002'].includes(x.duty.code) || requiredRole(x.duty, x.role) !== '시험자')
         && available(p) && meetsLevel(p, x.duty, x.role)
+        && roleCategory(p.job_role) === requiredRole(x.duty, x.role)
       place(x.duty, x.role, x.slot, id && (keepExistingPrimary || keepExistingFixed || eligible(p, x.duty, x.role)) ? id : null)
     }
   }
