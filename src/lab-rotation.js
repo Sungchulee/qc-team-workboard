@@ -31,7 +31,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const sameDuty = (d, id) => current.some((a) => a.duty_id === d.id && a.person_id === id)
   const workload = (id) => current.reduce((n, a) => {
     const d = dutyById.get(a.duty_id)
-    return n + (a.person_id === id && d && d.kind !== 'group' && !(d.kind === 'equipment' && a.assignment_role === 'primary') ? Number(d.weight ?? 1) : 0)
+    return n + (a.person_id === id && d && d.kind !== 'group' && !(d.kind === 'equipment' && a.assignment_role === 'primary')
+      ? Number(d.slot_weights?.[String(a.slot)] ?? (d.code === 'FIX-SUP-비정규' && a.slot === 2 ? 0.2 : d.weight ?? 1)) : 0)
   }, 0)
   const pipetteCount = (id) => current.filter((a) => a.person_id === id && dutyById.get(a.duty_id)?.kind === 'pipette'
     && dutyById.get(a.duty_id)?.category === '일반QC').length
