@@ -182,14 +182,18 @@ begin
 
   old_sql := pg_get_functiondef('public.lab_set_assignment(uuid,integer,text,uuid,text,date)'::regprocedure);
   if position('피펫 교정담당은 대상 소속과 기기 부 참여 허용' in old_sql) = 0 then
-    new_sql := replace(old_sql,
-      'elsif p.team not like ''%미생물%'' then' || chr(10) ||
-      '        raise exception ''미생물 피펫은 해당 팀에서 지정해 주세요'';',
-      'elsif d.category like ''%미생물%'' or (d.area like ''%미생물%'' and d.allowed_teams like ''%미생물%'') then'
-        || chr(10) || '        if p.team not like ''%미생물%'' then raise exception ''미생물 피펫은 해당 팀에서 지정해 주세요''; end if;'
-        || chr(10) || '      elsif not p.equipment_allowed or not public.lab_room_team_matches(p.team,p.job_role,d.allowed_teams) then'
-        || chr(10) || '        raise exception ''피펫 교정담당은 대상 소속과 기기 부 참여 허용을 확인해 주세요'';');
-    if new_sql = old_sql then raise exception '피펫 배정 함수의 기존 미생물 전용 분기를 찾지 못했습니다'; end if;
+    -- 미생물 전용 분기의 줄바꿈/표현은 설치 버전마다 다를 수 있으므로
+    -- 피펫 업무 분기 앞에 일반 피펫 분기를 추가하고 기존 분기는 그대로 둡니다.
+    new_sql := regexp_replace(old_sql,
+      'elsif[[:space:]]+d[.]kind[[:space:]]*=[[:space:]]*''pipette''[[:space:]]+then',
+      'elsif d.kind = ''pipette'' and d.category <> ''일반QC'''
+        || chr(10) || '      and d.category not like ''%미생물%'''
+        || chr(10) || '      and not (d.area like ''%미생물%'' and d.allowed_teams like ''%미생물%'') then'
+        || chr(10) || '      if p.job_role <> ''시험자'' or not p.equipment_allowed'
+        || chr(10) || '        or not public.lab_room_team_matches(p.team,p.job_role,d.allowed_teams) then'
+        || chr(10) || '        raise exception ''피펫 교정담당은 대상 소속과 기기 부 참여 허용을 확인해 주세요''; end if;'
+        || chr(10) || '    elsif d.kind = ''pipette'' then', 'i');
+    if new_sql = old_sql then raise exception '피펫 업무 분기 자체를 찾지 못했습니다. 현재 배정 함수 정의를 확인해 주세요'; end if;
     execute new_sql;
   end if;
 end;
