@@ -15,8 +15,10 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
   const micro = (p) => p.team.includes('미생물')
   const microDuty = (d) => ['daily', 'equipment'].includes(d.kind) && d.area.includes('미생물')
     && d.allowed_teams.split(',').some((team) => team.includes('미생물'))
+  const microPipette = (d) => d.kind === 'pipette' && (d.category.includes('미생물')
+    || (d.area.includes('미생물') && d.allowed_teams.includes('미생물')))
   const meetsLevel = (p, d, role) => (d.kind === 'equipment' && role === 'primary')
-    || (d.kind === 'pipette' && d.category !== '일반QC')
+    || microPipette(d)
     || ((d.kind !== 'pipette' || d.category !== '일반QC' || (Number(p.level) || 0) >= 3)
       && (d.min_level == null || (Number(p.level) || 0) >= Number(d.min_level)))
   const teamAllowed = (p, d, role) => {
@@ -54,7 +56,8 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
     if (d.kind === 'group') return p.group_allowed && !compliance(p) && !micro(p) && !isSME(p)
       && !p.job_role.includes('팀장') && !current.some((a) => a.person_id === p.id && dutyById.get(a.duty_id)?.kind === 'group')
     if (d.kind === 'pipette') {
-      if (d.category !== '일반QC') return micro(p)
+      if (microPipette(d)) return micro(p)
+      if (d.category !== '일반QC') return p.equipment_allowed
       return p.equipment_allowed && (p.level || 0) >= 3 && !compliance(p) && !micro(p) && !isSME(p) && pipetteCount(p.id) < 2
     }
     return d.kind === 'fixed' && !compliance(p)

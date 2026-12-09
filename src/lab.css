@@ -21,8 +21,9 @@
 .lab-panel h3 { margin: 14px 0 8px; font-size: 15px; }
 .lab-room-sme-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .lab-room-sme-row { display: flex; align-items: center; gap: 8px; border-top: 1px solid #edf1f6; padding: 8px 0; font-size: 13px; }
-.lab-room-sme-row b { flex: none; width: 165px; min-width: 0; }
+.lab-room-sme-row b { flex: none; width: 210px; min-width: 0; }
 .lab-room-sme-row input { width: 110px; min-width: 0; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px; }
+.lab-room-sme-row select { width: 205px; min-width: 0; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px; background: white; }
 .lab-room-sme-row textarea { flex: 1; min-width: 0; min-height: 48px; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px; font: inherit; resize: vertical; }
 .lab-room-sme-summary { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lab-room-sme-row button { flex: none; }
