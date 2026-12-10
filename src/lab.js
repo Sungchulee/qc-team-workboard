@@ -28,6 +28,7 @@ const ROOM_SME_ROOMS = [
   ['chemistry', '이화학시험실'],
   ['general_equipment', '일반기기실'],
   ['sample_storage', '시험검체보관실'],
+  ['retained_sample_storage', '보관검체실'],
   ['icp_weighing', 'ICP / 칭량실'],
   ['hood_washing_glassware', '후드 / 세척 / 초자실'],
   ['reagent_standard_storage', '시약·표준품 보관실'],
@@ -36,6 +37,7 @@ const ROOM_SME_ROOMS = [
 const roomForArea = (area = '') => {
   if (/안정성/.test(area)) return 'stability_storage'
   if (/시약|표준품/.test(area)) return 'reagent_standard_storage'
+  if (/보관검체실/.test(area)) return 'retained_sample_storage'
   if (/검체\s*보관/.test(area)) return 'sample_storage'
   if (/HPLC|GC/.test(area)) return 'hplc_gc'
   if (/ICP|칭량/.test(area)) return 'icp_weighing'
@@ -256,7 +258,8 @@ export function createLabManagement(supabase, currentProfile) {
   const roomSmeRows = () => ROOM_SME_ROOMS.map(([room_key, room_name]) => {
     const stored = state.roomSmes.find((item) => item.room_key === room_key)
     return { room_key, room_name: stored?.room_name || room_name,
-      sme_name: stored?.sme_name ?? '', person_id: stored?.person_id || '', responsibilities: stored?.responsibilities ?? '' }
+      sme_name: stored?.sme_name ?? '', person_id: stored?.person_id || '', responsibilities: stored?.responsibilities ?? '',
+      installed: room_key !== 'retained_sample_storage' || Boolean(stored) }
   })
   function roomSmeSection() {
     const smePeople = state.people.filter((p) => isAvailable(p) && roleCategory(p.job_role) === 'SME/중간관리자')
@@ -265,7 +268,7 @@ export function createLabManagement(supabase, currentProfile) {
       const sameName = smePeople.filter((p) => p.name === row.sme_name)
       const matched = smePeople.find((p) => p.id === row.person_id) || (sameName.length === 1 ? sameName[0] : null)
       const linked = state.duties.filter((d) => d.active && d.kind === 'equipment' && d.room_key === row.room_key).length
-      return `<form class="lab-room-sme-row" data-lab-room-sme="${esc(row.room_key)}"><b>${esc(row.room_name)}${state.smeSyncReady ? ` · 연동 장비 ${linked}건` : ''}</b>${admin ? `<select name="person_id" aria-label="${esc(row.room_name)} SME" required ${state.smeSyncReady ? '' : 'disabled'}><option value="">${row.sme_name ? `기존: ${esc(row.sme_name)} · 인원 확인 필요` : 'SME 선택'}</option>${smePeople.map((p) => `<option value="${p.id}" ${matched?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.team)}</option>`).join('')}</select><textarea name="responsibilities" aria-label="${esc(row.room_name)} 담당 업무 요약" maxlength="300" rows="2" placeholder="담당 업무를 간략히 입력">${esc(row.responsibilities)}</textarea><button type="submit" class="secondary" ${state.smeSyncReady ? '' : 'disabled'}>저장</button>` : `<span>${esc(row.sme_name || '미지정')}</span><span class="lab-room-sme-summary">${esc(row.responsibilities || '업무 요약 미작성')}</span>`}</form>`
+      return `<form class="lab-room-sme-row" data-lab-room-sme="${esc(row.room_key)}"><b>${esc(row.room_name)}${state.smeSyncReady && row.installed ? ` · 연동 장비 ${linked}건` : ''}</b>${admin ? `<select name="person_id" aria-label="${esc(row.room_name)} SME" required ${state.smeSyncReady && row.installed ? '' : 'disabled'}><option value="">${row.sme_name ? `기존: ${esc(row.sme_name)} · 인원 확인 필요` : 'SME 선택'}</option>${smePeople.map((p) => `<option value="${p.id}" ${matched?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.team)}</option>`).join('')}</select><textarea name="responsibilities" aria-label="${esc(row.room_name)} 담당 업무 요약" maxlength="300" rows="2" placeholder="담당 업무를 간략히 입력" ${row.installed ? '' : 'disabled'}>${esc(row.responsibilities)}</textarea><button type="submit" class="secondary" ${state.smeSyncReady && row.installed ? '' : 'disabled'}>저장</button>${row.installed ? '' : '<small>보관검체실 분리 SQL 적용 후 설정할 수 있습니다.</small>'}` : `<span>${esc(row.sme_name || '미지정')}</span><span class="lab-room-sme-summary">${esc(row.responsibilities || '업무 요약 미작성')}</span>`}</form>`
     }).join('')}</div></section>`
   }
   async function saveRoomSme(event) {
@@ -273,7 +276,7 @@ export function createLabManagement(supabase, currentProfile) {
     if (!admin || !state.smeSyncReady) return
     const form = event.currentTarget
     const room = roomSmeRows().find((item) => item.room_key === form.dataset.labRoomSme)
-    if (!room) return
+    if (!room || !room.installed) return
     const personId = form.elements.person_id.value
     const responsibilities = form.elements.responsibilities.value.trim()
     if (!personId) return alert('인원마스터에서 재직 중인 SME를 선택해 주세요.')
