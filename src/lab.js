@@ -572,7 +572,7 @@ export function createLabManagement(supabase, currentProfile) {
     const sheet = (name, description, columns, rows, filter = false) => ({ name, year: state.year, status, description, columns, rows, filter })
     const sheets = [
       sheet('전체 배정표', `업무유형 → 구역 → 장비관리번호 → 업무명순 · ${EQUIPMENT_MORNING} · 조편성 공통업무는 별도 시트`, [['ID', 16], ['구역', 25], ['업무·장비번호', 47], ['정 담당', 16], ['부·담당자', 34], ['주기', 34], ['1인 가중치', 19], ['업무 내용·조건', 48]], dutyRows),
-      sheet('인원별 업무', '재직 중 배정 업무가 있는 인원 · 이름 가나다순 · 조편성 공통업무는 별도 시트', [['이름', 15], ['소속', 22], ['업무 유형', 20], ['담당구역', 27], ['업무·장비번호', 52], ['역할', 12], ['주기', 35], ['가중치(점)', 14]], personRows, true),
+      sheet('인원별 업무', '재직 중 배정 업무가 있는 인원 · 이름 가나다순 · 조편성 공통업무는 별도 시트', [['이름', 15], ['소속', 22], ['업무 유형', 20], ['담당구역', 27], ['업무·장비번호', 52], ['역할', 12], ['주기', 35], ['가중치(점)', 14]], personRows),
       sheet('실별 SME', '실별 SME 정 담당과 수행 업무 · 기기 정 담당 변경은 사이트의 별도 배정 규칙에 따름', [['담당 실·구역', 33], ['SME 정 담당', 20], ['수행 업무', 110]], smeRows),
       sheet('조 공통업무', '조편성 인원 모두 수행하는 업무 · 조별 담당자는 전체 배정표 또는 인원별 업무에서 확인', [['업무 내용', 52], ['주기', 32]], GROUP_TASKS.map(([task, frequency]) => ({ cells: [task, frequency], height: 24 }))),
     ]
@@ -581,7 +581,7 @@ export function createLabManagement(supabase, currentProfile) {
     const url = URL.createObjectURL(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `Q-Flow_${state.year}_시험실관리_A3_배정표.xlsx`
+    link.download = `Q-Flow_${state.year}_시험실관리_통합배정표.xlsx`
     document.body.append(link)
     link.click()
     link.remove()
