@@ -1,5 +1,6 @@
 import './lab.css'
 import { planLabYear } from './lab-rotation.js'
+import { buildLabWorkbook } from './lab-xlsx.js'
 
 const KINDS = { daily: '아침 청소·정리·검토', equipment: '기기 정·부', fixed: '고정·지원', pipette: '피펫', group: '조편성' }
 const TYPES = Object.keys(KINDS)
@@ -455,6 +456,63 @@ export function createLabManagement(supabase, currentProfile) {
     await load()
   }
   const page = (heading, rows) => `<section class="lab-print-page lab-duty-print-page ${rows.some((d) => d.kind === 'equipment') ? 'lab-print-equipment' : ''}"><h2>Q-Flow · ${state.year} ${esc(heading)}${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())}${rows.some((d) => d.kind === 'equipment') ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}</p><table><thead><tr><th>ID</th><th>구역</th><th>업무</th><th>담당</th><th>주기</th></tr></thead><tbody>${rows.map((d) => d.kindHeader ? `<tr class="lab-print-kind"><td colspan="5">${esc(d.kindHeader)}</td></tr>` : d.groupTaskHeader ? `<tr class="lab-print-group-tasks"><td colspan="5">${groupTasks(true)}</td></tr>` : d.areaHeader ? `<tr class="lab-print-area"><td colspan="5">${esc(d.areaHeader)}${d.continued ? ' (계속)' : ''}</td></tr>` : `<tr><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td>${esc(d.title)}</td><td>${d.kind === 'equipment' ? `정 ${esc(name(assigned(d, 'primary')?.person_id))} / 부 ` : ''}${Array.from({ length: d.slots }, (_, i) => esc(name(assigned(d, roleOf(d), i + 1)?.person_id))).join(' · ')}</td><td>${esc(dutyFrequency(d))}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 담당자 및 자격 확인'}</footer></section>`
+  const sortedPrintDuties = () => {
+    const areaOf = (d) => d.area?.trim() || '구역 미지정'
+    const instrumentNumber = (d) => d.title.match(/\b([A-Z]{1,8})\s*[-‐‑–_]\s*(\d{3,5})\b/i)
+    return state.duties.filter((d) => d.active).sort((a, b) => {
+      const kindOrder = TYPES.indexOf(a.kind) - TYPES.indexOf(b.kind)
+      const areaOrder = areaOf(a).localeCompare(areaOf(b), 'ko-KR', { numeric: true })
+      if (kindOrder || areaOrder) return kindOrder || areaOrder
+      if (a.kind === 'equipment') {
+        const x = instrumentNumber(a), y = instrumentNumber(b)
+        if (x && y) {
+          const prefix = x[1].localeCompare(y[1], 'en', { sensitivity: 'base' })
+          if (prefix) return prefix
+          const number = Number(x[2]) - Number(y[2])
+          if (number) return number
+        } else if (x || y) return x ? -1 : 1
+      }
+      return a.title.localeCompare(b.title, 'ko-KR', { numeric: true }) || a.code.localeCompare(b.code)
+    })
+  }
+  function exportWorkbook() {
+    const items = sortedPrintDuties()
+    const status = `${state.published ? '게시 확정 배정' : '검토용 · 게시 전 담당자 및 자격 확인'} · 출력일 ${today()}`
+    const dutyRows = []
+    let lastKind = '', lastArea = ''
+    for (const d of items) {
+      const area = d.area?.trim() || '구역 미지정'
+      if (d.kind !== lastKind) { dutyRows.push({ cells: [KINDS[d.kind] || d.kind], style: 4, height: 25, merge: true }); lastKind = d.kind; lastArea = '' }
+      if (area !== lastArea) { dutyRows.push({ cells: [area], style: 5, height: 23, merge: true }); lastArea = area }
+      const assignees = Array.from({ length: d.slots }, (_, i) => `${d.slots > 1 ? `${i + 1}. ` : ''}${name(assigned(d, roleOf(d), i + 1)?.person_id)}`).join(' · ')
+      const weight = slotWeightText(d) || `${scoreText(dutyWeight(d, roleOf(d)))}점${d.kind === 'equipment' ? ' (부)' : ''}`
+      dutyRows.push({ cells: [d.code, area, d.title, d.kind === 'equipment' ? name(assigned(d, 'primary')?.person_id) : '', assignees, dutyFrequency(d), weight, `${d.kind === 'equipment' ? `${EQUIPMENT_MORNING}\n` : ''}${d.detail || ''}${d.min_level == null ? '' : `\n최소 Level ${d.min_level}`}`.trim()], height: Math.min(94, Math.max(27, 17 * Math.ceil(Math.max(d.title.length / 32, assignees.length / 25, (d.detail || '').length / 42)))) })
+    }
+    const personRows = []
+    for (const p of state.people.filter(isAvailable).sort((a, b) => a.name.localeCompare(b.name, 'ko-KR') || String(a.source_code || '').localeCompare(String(b.source_code || '')))) {
+      const own = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: state.duties.find((d) => d.id === a.duty_id && d.active) })).filter(({ d }) => d)
+        .sort((a, b) => TYPES.indexOf(a.d.kind) - TYPES.indexOf(b.d.kind) || (a.d.area || '').localeCompare(b.d.area || '', 'ko-KR', { numeric: true }) || a.d.title.localeCompare(b.d.title, 'ko-KR', { numeric: true }))
+      if (!own.length) continue
+      for (const { a, d } of own) personRows.push({ cells: [p.name, p.team, KINDS[d.kind], d.area || '구역 미지정', d.title, d.kind === 'equipment' ? a.assignment_role === 'primary' ? '정' : '부' : d.slots > 1 ? `${a.slot}번` : '담당', dutyFrequency(d), Number(dutyWeight(d, a.assignment_role, a.slot).toFixed(2))], height: Math.min(65, Math.max(25, 17 * Math.ceil(Math.max(d.title.length / 35, dutyFrequency(d).length / 27)))) })
+    }
+    const smeRows = roomSmeRows().map((row) => ({ cells: [row.room_name, row.sme_name || '미지정', row.responsibilities || '미작성'], height: Math.min(260, Math.max(27, 16 * Math.ceil((row.responsibilities || '').length / 70) + 15)) }))
+    const sheet = (name, description, columns, rows, filter = false) => ({ name, year: state.year, status, description, columns, rows, filter })
+    const sheets = [
+      sheet('전체 배정표', `업무유형 → 구역 → 장비관리번호 → 업무명순 · ${EQUIPMENT_MORNING} · 조편성 공통업무는 별도 시트`, [['ID', 16], ['구역', 25], ['업무·장비번호', 47], ['정 담당', 16], ['부·담당자', 34], ['주기', 34], ['1인 가중치', 19], ['업무 내용·조건', 48]], dutyRows),
+      sheet('인원별 업무', '재직 중 배정 업무가 있는 인원 · 이름 가나다순 · 조편성 공통업무는 별도 시트', [['이름', 15], ['소속', 22], ['업무 유형', 20], ['담당구역', 27], ['업무·장비번호', 52], ['역할', 12], ['주기', 35], ['가중치(점)', 14]], personRows, true),
+      sheet('실별 SME', '실별 SME 정 담당과 수행 업무 · 기기 정 담당 변경은 사이트의 별도 배정 규칙에 따름', [['담당 실·구역', 33], ['SME 정 담당', 20], ['수행 업무', 110]], smeRows),
+      sheet('조 공통업무', '조편성 인원 모두 수행하는 업무 · 조별 담당자는 전체 배정표 또는 인원별 업무에서 확인', [['업무 내용', 52], ['주기', 32]], GROUP_TASKS.map(([task, frequency]) => ({ cells: [task, frequency], height: 24 }))),
+    ]
+    const data = buildLabWorkbook(sheets)
+    const url = URL.createObjectURL(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `Q-Flow_${state.year}_시험실관리_A3_배정표.xlsx`
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+  }
   function printPersonCards() {
     return state.people.filter(isAvailable)
       .sort((a, b) => a.name.localeCompare(b.name, 'ko-KR') || String(a.source_code || '').localeCompare(String(b.source_code || '')))
@@ -472,22 +530,7 @@ export function createLabManagement(supabase, currentProfile) {
     const smePrintPage = state.roomSmesReady && smeRows.some((row) => row.sme_name || row.responsibilities)
       ? `<section class="lab-print-page lab-sme-print-page"><h2>Q-Flow · ${state.year} 실별 SME 정 담당 및 수행 업무${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 · 출력일 ${esc(today())} · 연동 실의 기기 정 담당에 반영</p><table><thead><tr><th>담당 실·구역</th><th>SME 정 담당</th><th>담당 업무 요약</th></tr></thead><tbody>${smeRows.map((row) => `<tr><td>${esc(row.room_name)}</td><td>${esc(row.sme_name || '미지정')}</td><td>${esc(row.responsibilities || '미작성')}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 확인'}</footer></section>` : ''
     const areaOf = (d) => d.area?.trim() || '구역 미지정'
-    const instrumentNumber = (d) => d.title.match(/\b([A-Z]{1,8})\s*[-‐‑–_]\s*(\d{3,5})\b/i)
-    const items = state.duties.filter((d) => d.active).sort((a, b) => {
-      const kindOrder = TYPES.indexOf(a.kind) - TYPES.indexOf(b.kind)
-      const areaOrder = areaOf(a).localeCompare(areaOf(b), 'ko-KR', { numeric: true })
-      if (kindOrder || areaOrder) return kindOrder || areaOrder
-      if (a.kind === 'equipment') {
-        const x = instrumentNumber(a), y = instrumentNumber(b)
-        if (x && y) {
-          const prefix = x[1].localeCompare(y[1], 'en', { sensitivity: 'base' })
-          if (prefix) return prefix
-          const number = Number(x[2]) - Number(y[2])
-          if (number) return number
-        } else if (x || y) return x ? -1 : 1
-      }
-      return a.title.localeCompare(b.title, 'ko-KR', { numeric: true }) || a.code.localeCompare(b.code)
-    })
+    const items = sortedPrintDuties()
     const maxDutyPages = smePrintPage ? 4 : 5
     const groups = []
     for (const d of items) {
@@ -533,7 +576,7 @@ export function createLabManagement(supabase, currentProfile) {
     const dutyPages = pages.map((rows, i) => page(`전체 배정표 (${i + 1}/${pages.length})`, rows)).join('')
     const cards = printPersonCards()
     const personPages = Array.from({ length: Math.ceil(cards.length / 12) }, (_, i) => { const selected = cards.slice(i * 12, i * 12 + 12); return `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 12)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p>${selected.some((card) => card.groupAssigned) ? groupTasks(true) : ''}<div class="lab-print-people">${selected.map((card) => card.html).join('')}</div></section>` }).join('')
-    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A3 세로 최대 5장(실별 SME 표 포함)에 인쇄합니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 A3 가로 인쇄합니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄 (1장)</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
+    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A3 세로 최대 5장(실별 SME 표 포함)에 인쇄합니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 A3 가로 인쇄합니다. 엑셀에는 전체 배정표·인원별 업무·실별 SME·조 공통업무가 포함되며 각 시트는 A3 가로 인쇄로 설정됩니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄 (1장)</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button><button class="secondary" data-lab-xlsx>엑셀 다운로드 (.xlsx)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
   }
   function assignmentDialog() {
     return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form" novalidate><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />
@@ -973,6 +1016,9 @@ export function createLabManagement(supabase, currentProfile) {
       window.addEventListener('afterprint', () => { root.dataset.print = '' }, { once: true })
       window.print()
     } })
+    root.querySelector('[data-lab-xlsx]')?.addEventListener('click', () => {
+      try { exportWorkbook() } catch (error) { alert(`엑셀 파일을 만들지 못했습니다: ${error.message}`) }
+    })
   }
 
   return { show: async () => { state.notice = ''; if (!state.loaded) await load(); else render() } }
