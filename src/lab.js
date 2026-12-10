@@ -80,6 +80,9 @@ export function createLabManagement(supabase, currentProfile) {
   const complianceDeputy = (p, d, role) => d.kind === 'equipment' && role === 'deputy'
     && isCompliance(p) && isSME(p)
     && d.allowed_teams.split(',').some((team) => team.trim().includes('컴플라이언스'))
+  const complianceFixed = (p, d, role) => d.kind === 'fixed' && role === 'primary'
+    && isCompliance(p) && roleCategory(p.job_role) === 'SME/중간관리자'
+    && d.allowed_teams.split(',').map((team) => team.trim()).includes(p.team)
   const isMicro = (p) => p.team.includes('미생물')
   const isMicroDuty = (d) => ['daily', 'equipment'].includes(d.kind) && d.area.includes('미생물')
     && d.allowed_teams.split(',').some((team) => team.includes('미생물'))
@@ -104,7 +107,8 @@ export function createLabManagement(supabase, currentProfile) {
     if (['daily', 'equipment'].includes(d.kind) && isMicro(p) !== isMicroDuty(d)) return false
     if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id && (a.slot !== slot || a.assignment_role !== role))) return false
     if (d.kind === 'equipment' && role === 'primary') return roleCategory(p.job_role) === 'SME/중간관리자'
-    if (roleCategory(p.job_role) !== '시험자' && !complianceDeputy(p, d, role)) return false
+    if (roleCategory(p.job_role) !== '시험자' && !complianceDeputy(p, d, role)
+      && !complianceFixed(p, d, role)) return false
     if (d.kind === 'equipment') {
       if (isMicroDuty(d)) return p.equipment_allowed
       return (p.equipment_allowed || complianceDeputy(p, d, role)) && !isMicro(p)
@@ -122,7 +126,7 @@ export function createLabManagement(supabase, currentProfile) {
       return p.equipment_allowed && p.level >= 3 && !isCompliance(p) && !isMicro(p)
         && state.assignments.filter((a) => a.person_id === p.id && a.duty_id !== d.id && state.duties.some((x) => x.id === a.duty_id && x.active && x.kind === 'pipette' && x.category === '일반QC')).length < 2
     }
-    return !isCompliance(p) || (d.kind === 'fixed' && d.fixed_only
+    return !isCompliance(p) || (d.kind === 'fixed'
       && d.allowed_teams.split(',').map((team) => team.trim()).includes(p.team))
   }
   const pipetteExclusionReasons = (p, d, role, slot) => {
@@ -879,7 +883,8 @@ export function createLabManagement(supabase, currentProfile) {
     const options = candidates(d, role, slot)
     const eligibleIds = new Set(options.map((p) => p.id))
     const currentIneligible = a && !eligibleIds.has(a.person_id)
-    const roleLabel = d.kind === 'equipment' && role === 'deputy' && d.allowed_teams.split(',').some((team) => team.trim().includes('컴플라이언스'))
+    const roleLabel = (d.kind === 'equipment' && role === 'deputy' || d.kind === 'fixed')
+      && d.allowed_teams.split(',').some((team) => team.trim() === '컴플라이언스팀')
       ? '시험자 + 컴플라이언스팀 SME/중간관리자' : d.kind === 'equipment' && role === 'primary' ? 'SME/중간관리자 (Level 제한 없음)' : '시험자'
     dialog.querySelector('#labAssignFrom').textContent = `배정 대상: ${roleLabel} · 현재 담당: ${name(a?.person_id)}${currentIneligible ? ' · 현재 설정의 자격 조건에 맞지 않아 후보에서 제외됨' : ''}`
     form.elements.person_id.innerHTML = `${target && !eligibleIds.has(target) ? '<option value="__select__" disabled>적격한 새 담당자를 선택해 주세요</option>' : ''}<option value="">미배정으로 변경</option>${options.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.team)}${d.kind === 'equipment' && role === 'deputy' ? ` · Level ${p.level ?? '미정'}` : ''} · ${personMetrics(p.id).count}건 · ${scoreText(personMetrics(p.id).score)}점</option>`).join('')}`
