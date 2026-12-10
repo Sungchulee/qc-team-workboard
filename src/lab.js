@@ -507,7 +507,7 @@ export function createLabManagement(supabase, currentProfile) {
       return a.title.localeCompare(b.title, 'ko-KR', { numeric: true }) || a.code.localeCompare(b.code)
     })
   }
-  function exportWorkbook() {
+  function exportWorkbook(personOnly = false) {
     const items = sortedPrintDuties()
     const status = `${state.published ? '게시 확정 배정' : '검토용 · 게시 전 담당자 및 자격 확인'} · 출력일 ${today()}`
     const dutyRows = []
@@ -535,11 +535,11 @@ export function createLabManagement(supabase, currentProfile) {
       sheet('실별 SME', '실별 SME 정 담당과 수행 업무 · 기기 정 담당 변경은 사이트의 별도 배정 규칙에 따름', [['담당 실·구역', 33], ['SME 정 담당', 20], ['수행 업무', 110]], smeRows),
       sheet('조 공통업무', '조편성 인원 모두 수행하는 업무 · 조별 담당자는 전체 배정표 또는 인원별 업무에서 확인', [['업무 내용', 52], ['주기', 32]], GROUP_TASKS.map(([task, frequency]) => ({ cells: [task, frequency], height: 24 }))),
     ]
-    const data = buildLabWorkbook(sheets)
+    const data = buildLabWorkbook(personOnly ? [sheets[1]] : sheets)
     const url = URL.createObjectURL(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `Q-Flow_${state.year}_시험실관리_A3_배정표.xlsx`
+    link.download = `Q-Flow_${state.year}_${personOnly ? '인원별_담당업무' : '시험실관리_A3_배정표'}.xlsx`
     document.body.append(link)
     link.click()
     link.remove()
@@ -608,7 +608,7 @@ export function createLabManagement(supabase, currentProfile) {
     const dutyPages = pages.map((rows, i) => page(`전체 배정표 (${i + 1}/${pages.length})`, rows)).join('')
     const cards = printPersonCards()
     const personPages = Array.from({ length: Math.ceil(cards.length / 12) }, (_, i) => { const selected = cards.slice(i * 12, i * 12 + 12); return `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 12)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p>${selected.some((card) => card.groupAssigned) ? groupTasks(true) : ''}<div class="lab-print-people">${selected.map((card) => card.html).join('')}</div></section>` }).join('')
-    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A3 세로 최대 5장(실별 SME 표 포함)에 인쇄합니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 A3 가로 인쇄합니다. 엑셀에는 전체 배정표·인원별 업무·실별 SME·조 공통업무가 포함되며 각 시트는 A3 가로 인쇄로 설정됩니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄 (1장)</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button><button class="secondary" data-lab-xlsx>엑셀 다운로드 (.xlsx)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
+    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A3 세로 최대 5장(실별 SME 표 포함)에 인쇄합니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 A3 가로 인쇄합니다. 전체 엑셀에는 전체 배정표·인원별 업무·실별 SME·조 공통업무가 포함됩니다. 인원별 업무를 바로 보려면 전용 엑셀을 내려받으세요. 각 시트는 A3 가로 인쇄로 설정됩니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄 (1장)</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button><button class="secondary" data-lab-xlsx>전체 엑셀 다운로드 (.xlsx)</button><button class="secondary" data-lab-xlsx-people ${cards.length ? '' : 'disabled'}>인원별 업무 엑셀 다운로드 (.xlsx)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
   }
   function assignmentDialog() {
     return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form" novalidate><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />
@@ -1048,8 +1048,10 @@ export function createLabManagement(supabase, currentProfile) {
       window.addEventListener('afterprint', () => { root.dataset.print = '' }, { once: true })
       window.print()
     } })
-    root.querySelector('[data-lab-xlsx]')?.addEventListener('click', () => {
-      try { exportWorkbook() } catch (error) { alert(`엑셀 파일을 만들지 못했습니다: ${error.message}`) }
+    root.querySelectorAll('[data-lab-xlsx], [data-lab-xlsx-people]').forEach((button) => {
+      button.addEventListener('click', () => {
+        try { exportWorkbook(button.hasAttribute('data-lab-xlsx-people')) } catch (error) { alert(`엑셀 파일을 만들지 못했습니다: ${error.message}`) }
+      })
     })
   }
 
