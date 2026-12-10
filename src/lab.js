@@ -271,31 +271,34 @@ export function createLabManagement(supabase, currentProfile) {
     await load()
   }
   function workloadAdvice() {
-    const testers = state.people.filter((p) => isAvailable(p) && roleCategory(p.job_role) === '시험자' && !isMicro(p)
+    const testers = state.people.filter((p) => isAvailable(p) && roleCategory(p.job_role) === '시험자'
+      && /^(제품분석(?:[123])?팀|원자재분석팀)$/.test(p.team) && Number(p.level) >= 4
       && !(p.recommendation_excluded ?? p.job_role.includes('지원업무')))
-    const groups = [testers]
-    return groups.flatMap((group) => {
-      if (group.length < 2) return []
-      const scores = group.map((p) => personMetrics(p.id).score).sort((a, b) => a - b)
-      const median = (scores[Math.floor((scores.length - 1) / 2)] + scores[Math.floor(scores.length / 2)]) / 2
-      return group.filter((from) => {
+    if (testers.length < 2) return { average: null, count: testers.length, high: [], low: [] }
+    const average = testers.reduce((sum, p) => sum + personMetrics(p.id).score, 0) / testers.length
+    if (average <= 0) return { average, count: testers.length, high: [], low: [] }
+    const high = testers.filter((p) => personMetrics(p.id).score >= average * 1.1 - 1e-9)
+    const low = testers.filter((p) => personMetrics(p.id).score <= average * 0.9 + 1e-9)
+      .sort((a, b) => personMetrics(a.id).score - personMetrics(b.id).score || a.name.localeCompare(b.name, 'ko-KR'))
+    return { average, count: testers.length, low,
+      high: high.map((from) => {
         const score = personMetrics(from.id).score
-        return score - median >= 2 && score >= median * 1.25
-      }).map((from) => {
-        const fromScore = personMetrics(from.id).score
         const moves = state.assignments.filter((a) => a.person_id === from.id).flatMap((a) => {
           const d = dutiesById().get(a.duty_id), weight = dutyWeight(d, a.assignment_role, a.slot)
           if (!d?.active || d.fixed_only || d.kind === 'fixed' || (d.kind === 'equipment' && a.assignment_role === 'primary') || weight <= 0) return []
-          return group.filter((to) => to.id !== from.id && personMetrics(to.id).score < median
-            && fromScore - personMetrics(to.id).score > weight
-            && (!(d.kind === 'daily' || (a.assignment_role === 'deputy' && isDailyEquipmentCheck(d))) || morningWork(to.id).length < 2)
-            && isEligible(to, d, a.assignment_role, a.slot)).map((to) => ({ a, d, from, to, weight,
-              remainingGap: Math.abs(fromScore - personMetrics(to.id).score - 2 * weight) }))
+          return low.filter((to) => {
+            const recipientScore = personMetrics(to.id).score
+            return score - recipientScore > weight
+              && Math.abs(score - weight - average) + Math.abs(recipientScore + weight - average)
+                < Math.abs(score - average) + Math.abs(recipientScore - average) - 1e-9
+              && (!(d.kind === 'daily' || (a.assignment_role === 'deputy' && isDailyEquipmentCheck(d))) || morningWork(to.id).length < 2)
+              && isEligible(to, d, a.assignment_role, a.slot)
+          }).map((to) => ({ a, d, to, weight,
+            remainingGap: Math.abs(score - personMetrics(to.id).score - 2 * weight) }))
         }).sort((a, b) => personMetrics(a.to.id).score - personMetrics(b.to.id).score
           || a.remainingGap - b.remainingGap || a.d.title.localeCompare(b.d.title, 'ko-KR'))
-        return { from, score: fromScore, median, move: moves[0] || null }
-      })
-    }).sort((a, b) => b.score - b.median - (a.score - a.median)).slice(0, 5)
+        return { from, score, move: moves[0] || null }
+      }).sort((a, b) => b.score - a.score || a.from.name.localeCompare(b.from.name, 'ko-KR')) }
   }
   const isDailyEquipmentCheck = (d) => d.kind === 'equipment'
     && /일일\s*점검|매일\s*점검|\bpH\b|수분|저울|\bKF[-‐‑–_ ]?\d|\bBN[-‐‑–_ ]?\d/i.test(`${d.title} ${d.detail || ''}`)
@@ -422,7 +425,7 @@ export function createLabManagement(supabase, currentProfile) {
     const scaleRows = overlapRows(scales, '저울 업무', '저울 업무를 2건 이상 맡은 시험자가 없습니다.')
     const phMoistureRows = overlapRows(phMoisture, 'pH·수분 업무', 'pH·수분 업무를 합쳐 2건 이상 맡은 시험자가 없습니다.')
     return `<div class="lab-metrics"><div class="lab-stat"><small>등록 인원</small><strong>${state.people.length}</strong><span>업무 보유 ${assignedPeople}명</span></div><div class="lab-stat"><small>미배정 자리</small><strong>${gapCount()}</strong><span>초안 확인 필요</span></div><div class="lab-stat"><small>자격·재직 확인</small><strong>${issues().length}</strong><span>재배정 검토</span></div></div>
-      <div class="lab-kind-grid">${counts}</div>${roomSmeSection()}<section class="lab-panel"><h2>시험자 업무량 배정 권고</h2><p>일반 QC 재직 시험자만 비교합니다. 미생물 시험자와 일반 이관·로테이션 추천 제외 인원은 표시하지 않습니다. 아침 시간대 업무가 0건인 시험자도 표시하고, 3건 이상인 시험자에게는 이관을 권고합니다. 피펫 업무는 3건 이상일 때 권고합니다. HPLC 두 대 묶음은 1건으로 세어 2건 이상이면 권고하며, 단독 1대 HPLC는 제외합니다. 저울은 두 대 묶음과 남은 한 대를 각각 1건으로 세고, pH·수분은 합쳐서 2건 이상이면 권고합니다. 가중치 권고는 같은 구분의 중위값보다 25% 이상이면서 2점 이상 높은 경우 표시합니다. 받을 사람은 중위값 미만에서 점수가 가장 낮은 시험자를 우선하되, 업무 최소 Level·소속·참여 허용과 이관 후 아침 시간대 업무 최대 2건을 모두 충족해야 합니다.</p><h3>아침 시간대 중복 배정</h3>${morningRows}<h3>아침 시간대 업무 0건</h3>${morningGapRows}<h3>피펫 업무 3건 이상</h3>${pipetteRows}<h3>HPLC 묶음 2건 이상</h3>${hplcRows}<h3>저울 업무 2건 이상</h3>${scaleRows}<h3>pH·수분 업무 합계 2건 이상</h3>${phMoistureRows}<h3>가중치 이관 권고</h3>${advice.length ? advice.map(({ from, score, median, move }) => `<div class="lab-line"><span><b>${esc(from.name)} · ${scoreText(score)}점</b> (시험자 중위값 ${scoreText(median)}점)${move ? `<br>${esc(move.d.area || '구역 미지정')} · ${esc(move.d.title)} (${scoreText(move.weight)}점) → ${esc(move.to.name)} · ${scoreText(personMetrics(move.to.id).score)}점 <small>이관 후 ${esc(from.name)} ${scoreText(score - move.weight)}점 / ${esc(move.to.name)} ${scoreText(personMetrics(move.to.id).score + move.weight)}점</small>` : '<br>중위값 미만의 적격 이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.a.slot}" data-lab-role="${move.a.assignment_role}" data-lab-target="${move.to.id}">이관 검토</button>` : ''}</div>`).join('') : '<p>현재 기준에서 업무량 권고 대상 시험자가 없습니다.</p>'}<p class="lab-muted">권고는 자동 배정이 아닙니다. 관리자 확인 후 이관을 확정해 주세요.</p></section>${admin ? `<div class="lab-panel lab-annual-actions"><div><h2>연간 배정 도구</h2><p>추천안을 먼저 확인하고 관리자 확정 후 저장합니다. 기기 부 담당은 전년과 다른 장비를 우선 배정합니다.</p></div><div><button class="secondary" data-lab-propose="fill">${state.year} 빈자리 자동 채우기</button>${!state.years.some((y) => y.year === state.year + 1) ? `<button class="primary" data-lab-propose="rotate">${state.year + 1} 전체 로테이션 미리보기</button>` : ''}</div></div>` : ''}<div class="lab-columns"><div class="lab-panel"><h2>검토할 빈자리</h2><p>엑셀 초안의 추천은 확정 배정이 아닙니다. 필요 인원과 적격성을 확인해 주세요.</p>${gap.length ? gap.map((d) => `<div class="lab-line"><span>${esc(d.code)} · ${esc(d.title)}</span>${admin ? `<button class="secondary" data-lab-open="${d.id}" data-lab-slot="${Array.from({ length: d.slots }, (_, i) => i + 1).find((i) => !assigned(d, roleOf(d), i))}">배정</button>` : ''}</div>`).join('') : '<p>빈자리가 없습니다.</p>'}</div>
+      <div class="lab-kind-grid">${counts}</div>${roomSmeSection()}<section class="lab-panel"><h2>시험자 업무량 배정 권고</h2><p>일반 QC 재직 시험자만 비교합니다. 미생물 시험자와 일반 이관·로테이션 추천 제외 인원은 표시하지 않습니다. 아침 시간대 업무가 0건인 시험자도 표시하고, 3건 이상인 시험자에게는 이관을 권고합니다. 피펫 업무는 3건 이상일 때 권고합니다. HPLC 두 대 묶음은 1건으로 세어 2건 이상이면 권고하며, 단독 1대 HPLC는 제외합니다. 저울은 두 대 묶음과 남은 한 대를 각각 1건으로 세고, pH·수분은 합쳐서 2건 이상이면 권고합니다. 가중치 권고는 제품분석팀과 원자재분석팀의 재직 시험자 중 Level 4 이상만 비교하여 평균보다 10% 이상 높거나 낮으면 표시합니다. 높은 점수의 업무를 낮은 점수의 시험자에게 이관할 때는 점수가 가장 낮은 사람부터 검토하고, 업무 최소 Level·소속·참여 허용과 이관 후 아침 시간대 업무 최대 2건을 모두 충족해야 합니다.</p><h3>아침 시간대 중복 배정</h3>${morningRows}<h3>아침 시간대 업무 0건</h3>${morningGapRows}<h3>피펫 업무 3건 이상</h3>${pipetteRows}<h3>HPLC 묶음 2건 이상</h3>${hplcRows}<h3>저울 업무 2건 이상</h3>${scaleRows}<h3>pH·수분 업무 합계 2건 이상</h3>${phMoistureRows}<h3>가중치 이관 권고</h3><p>비교 대상 ${advice.count}명 · 평균 ${advice.average === null ? '계산 불가' : `${scoreText(advice.average)}점`} · 기준 ${advice.average === null ? '대상 부족' : `${scoreText(advice.average * 0.9)}~${scoreText(advice.average * 1.1)}점`}</p>${advice.high.length ? advice.high.map(({ from, score, move }) => `<div class="lab-line"><span><b>${esc(from.name)} · ${scoreText(score)}점 · 평균보다 높음</b> (평균 ${scoreText(advice.average)}점)${move ? `<br>${esc(move.d.area || '구역 미지정')} · ${esc(move.d.title)} (${scoreText(move.weight)}점) → ${esc(move.to.name)} · ${scoreText(personMetrics(move.to.id).score)}점 <small>이관 후 ${esc(from.name)} ${scoreText(score - move.weight)}점 / ${esc(move.to.name)} ${scoreText(personMetrics(move.to.id).score + move.weight)}점</small>` : '<br>낮은 점수의 적격 이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.a.slot}" data-lab-role="${move.a.assignment_role}" data-lab-target="${move.to.id}">이관 검토</button>` : ''}</div>`).join('') : '<p>평균보다 10% 이상 높은 시험자가 없습니다.</p>'}<h4>평균보다 10% 이상 낮은 시험자</h4>${advice.low.length ? advice.low.map((p) => `<div class="lab-line"><span><b>${esc(p.name)} · ${scoreText(personMetrics(p.id).score)}점</b> (평균 ${scoreText(advice.average)}점) · 이관 대상 검토</span></div>`).join('') : '<p>평균보다 10% 이상 낮은 시험자가 없습니다.</p>'}<p class="lab-muted">권고는 자동 배정이 아닙니다. 관리자 확인 후 이관을 확정해 주세요.</p></section>${admin ? `<div class="lab-panel lab-annual-actions"><div><h2>연간 배정 도구</h2><p>추천안을 먼저 확인하고 관리자 확정 후 저장합니다. 기기 부 담당은 전년과 다른 장비를 우선 배정합니다.</p></div><div><button class="secondary" data-lab-propose="fill">${state.year} 빈자리 자동 채우기</button>${!state.years.some((y) => y.year === state.year + 1) ? `<button class="primary" data-lab-propose="rotate">${state.year + 1} 전체 로테이션 미리보기</button>` : ''}</div></div>` : ''}<div class="lab-columns"><div class="lab-panel"><h2>검토할 빈자리</h2><p>엑셀 초안의 추천은 확정 배정이 아닙니다. 필요 인원과 적격성을 확인해 주세요.</p>${gap.length ? gap.map((d) => `<div class="lab-line"><span>${esc(d.code)} · ${esc(d.title)}</span>${admin ? `<button class="secondary" data-lab-open="${d.id}" data-lab-slot="${Array.from({ length: d.slots }, (_, i) => i + 1).find((i) => !assigned(d, roleOf(d), i))}">배정</button>` : ''}</div>`).join('') : '<p>빈자리가 없습니다.</p>'}</div>
       <div class="lab-panel"><h2>인원 변동 확인</h2><p>배정이 아직 남은 삭제·휴직 인원과 소속·자격 불일치를 표시합니다. 담당자 이관 또는 업무 수정을 할 수 있습니다. 해당 업무를 이관하면 목록에서 사라집니다.</p>${issues().slice(0, 12).map((a) => { const d = dutiesById().get(a.duty_id); return `<div class="lab-line"><span>${esc(name(a.person_id))} · ${esc(d.code)} ${esc(d.title)}<small> · ${esc(issueReason(a))}</small></span>${admin ? `<button class="secondary" data-lab-edit-duty="${d.id}">업무 수정</button><button class="secondary" data-lab-open="${d.id}" data-lab-slot="${a.slot}" data-lab-role="${a.assignment_role}">이관</button>` : ''}</div>` }).join('') || '<p>확인이 필요한 담당자가 없습니다.</p>'}</div></div>`
   }
   function dutyRow(d) {
