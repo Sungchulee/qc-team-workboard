@@ -90,6 +90,7 @@ export function createLabManagement(supabase, currentProfile) {
     || (d.area.includes('미생물') && d.allowed_teams.includes('미생물')))
   const minimumLevel = (d) => d.min_level == null ? null : Number(d.min_level)
   const meetsLevel = (p, d, role) => (d.kind === 'equipment' && role === 'primary')
+    || complianceFixed(p, d, role)
     || isMicroPipette(d)
     || ((d.kind !== 'pipette' || d.category !== '일반QC' || (Number(p.level) || 0) >= 3)
       && (minimumLevel(d) === null || (Number(p.level) || 0) >= minimumLevel(d)))
@@ -146,6 +147,15 @@ export function createLabManagement(supabase, currentProfile) {
       if (count >= 2) reasons.push(`일반QC 피펫 이미 ${count}건 · 최대 2건`)
     }
     return reasons.join(' · ') || '기타 배정 조건 확인'
+  }
+  const fixedExclusionReasons = (p, d, role, slot) => {
+    const reasons = []
+    if (!isAvailable(p)) reasons.push(p.is_hidden ? '숨김 인원' : `재직 상태: ${p.employment}`)
+    if (!d.allowed_teams.split(',').map((team) => team.trim()).includes(p.team)) reasons.push('업무 수정에서 대상 소속에 컴플라이언스팀 지정 필요')
+    if (roleCategory(p.job_role) !== 'SME/중간관리자') reasons.push(`역할: ${roleCategory(p.job_role)} · 이 업무는 컴플라이언스팀 SME/중간관리자만 예외 허용`)
+    if (state.assignments.some((a) => a.duty_id === d.id && a.person_id === p.id
+      && (a.slot !== slot || a.assignment_role !== role))) reasons.push('동일 업무에 이미 배정')
+    return reasons.join(' · ') || '업무 소속·자격 조건 확인'
   }
   const candidates = (d, role, slot) => state.people.filter((p) => isEligible(p, d, role, slot)).sort((a, b) => {
     if (d.kind === 'pipette' && a.join_month !== b.join_month) return String(b.join_month || '').localeCompare(String(a.join_month || ''))
@@ -889,14 +899,15 @@ export function createLabManagement(supabase, currentProfile) {
     dialog.querySelector('#labAssignFrom').textContent = `배정 대상: ${roleLabel} · 현재 담당: ${name(a?.person_id)}${currentIneligible ? ' · 현재 설정의 자격 조건에 맞지 않아 후보에서 제외됨' : ''}`
     form.elements.person_id.innerHTML = `${target && !eligibleIds.has(target) ? '<option value="__select__" disabled>적격한 새 담당자를 선택해 주세요</option>' : ''}<option value="">미배정으로 변경</option>${options.map((p) => `<option value="${p.id}">${esc(p.name)} · ${esc(p.team)}${d.kind === 'equipment' && role === 'deputy' ? ` · Level ${p.level ?? '미정'}` : ''} · ${personMetrics(p.id).count}건 · ${scoreText(personMetrics(p.id).score)}점</option>`).join('')}`
     const exclusionDetails = dialog.querySelector('#labCandidateExclusions')
-    exclusionDetails.hidden = d.kind !== 'pipette'
+    exclusionDetails.hidden = !['pipette', 'fixed'].includes(d.kind)
     exclusionDetails.open = false
-    if (d.kind === 'pipette') {
-      const excluded = state.people.filter((p) => !eligibleIds.has(p.id))
+    if (['pipette', 'fixed'].includes(d.kind)) {
+      const excluded = state.people.filter((p) => !eligibleIds.has(p.id)
+        && (d.kind === 'pipette' || isCompliance(p)))
         .sort((x, y) => x.name.localeCompare(y.name, 'ko'))
       exclusionDetails.querySelector('summary').textContent = `후보에서 제외된 인원 ${excluded.length}명 · 사유 보기`
       exclusionDetails.querySelector('#labExcludedRows').innerHTML = excluded.map((p) =>
-        `<div class="lab-excluded-row" data-name="${esc(p.name.toLocaleLowerCase('ko-KR'))}"><b>${esc(p.name)}</b> · ${esc(p.team)}<small>${esc(pipetteExclusionReasons(p, d, role, slot))}</small></div>`).join('')
+        `<div class="lab-excluded-row" data-name="${esc(p.name.toLocaleLowerCase('ko-KR'))}"><b>${esc(p.name)}</b> · ${esc(p.team)}<small>${esc(d.kind === 'fixed' ? fixedExclusionReasons(p, d, role, slot) : pipetteExclusionReasons(p, d, role, slot))}</small></div>`).join('')
       const search = exclusionDetails.querySelector('#labExcludedSearch')
       search.value = ''
       search.oninput = () => exclusionDetails.querySelectorAll('.lab-excluded-row').forEach((row) => {
