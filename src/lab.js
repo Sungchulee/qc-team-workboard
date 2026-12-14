@@ -33,8 +33,10 @@ const ROOM_SME_ROOMS = [
   ['hood_washing_glassware', '후드 / 세척 / 초자실'],
   ['reagent_standard_storage', '시약·표준품 보관실'],
   ['stability_storage', '안정성 검체 보관실'],
+  ['microbiology', '미생물시험실'],
 ]
 const roomForArea = (area = '') => {
+  if (/미생물/.test(area)) return 'microbiology'
   if (/안정성/.test(area)) return 'stability_storage'
   if (/시약|표준품/.test(area)) return 'reagent_standard_storage'
   if (/보관검체실/.test(area)) return 'retained_sample_storage'
@@ -269,7 +271,7 @@ export function createLabManagement(supabase, currentProfile) {
     const stored = state.roomSmes.find((item) => item.room_key === room_key)
     return { room_key, room_name: stored?.room_name || room_name,
       sme_name: stored?.sme_name ?? '', person_id: stored?.person_id || '', responsibilities: stored?.responsibilities ?? '',
-      installed: room_key !== 'retained_sample_storage' || Boolean(stored) }
+      installed: !['retained_sample_storage', 'microbiology'].includes(room_key) || Boolean(stored) }
   })
   function roomSmeSection() {
     const smePeople = state.people.filter((p) => isAvailable(p) && roleCategory(p.job_role) === 'SME/중간관리자')
@@ -277,8 +279,8 @@ export function createLabManagement(supabase, currentProfile) {
     return `<section class="lab-panel"><h2>실별 SME 지정 · ${state.year}</h2><p>SME를 저장하면 연동된 기기 정 담당도 갱신하고 변경이력에 기록합니다. 대상 소속과 다른 장비는 배정 후 ‘인원 변동 확인’에 표시됩니다. 부 담당은 그대로 둡니다.${!state.smeSyncReady ? ' 이 기능을 사용하려면 실별 SME 자동 연동 SQL을 적용해 주세요.' : ''}</p><div class="lab-room-sme-grid">${roomSmeRows().map((row) => {
       const sameName = smePeople.filter((p) => p.name === row.sme_name)
       const matched = smePeople.find((p) => p.id === row.person_id) || (sameName.length === 1 ? sameName[0] : null)
-      const linked = state.duties.filter((d) => d.active && d.kind === 'equipment' && d.room_key === row.room_key).length
-      return `<form class="lab-room-sme-row" data-lab-room-sme="${esc(row.room_key)}"><b>${esc(row.room_name)}${state.smeSyncReady && row.installed ? ` · 연동 장비 ${linked}건` : ''}</b>${admin ? `<select name="person_id" aria-label="${esc(row.room_name)} SME" required ${state.smeSyncReady && row.installed ? '' : 'disabled'}><option value="">${row.sme_name ? `기존: ${esc(row.sme_name)} · 인원 확인 필요` : 'SME 선택'}</option>${smePeople.map((p) => `<option value="${p.id}" ${matched?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.team)}</option>`).join('')}</select><textarea name="responsibilities" aria-label="${esc(row.room_name)} 담당 업무 요약" maxlength="300" rows="2" placeholder="담당 업무를 간략히 입력" ${row.installed ? '' : 'disabled'}>${esc(row.responsibilities)}</textarea><button type="submit" class="secondary" ${state.smeSyncReady && row.installed ? '' : 'disabled'}>저장</button>${row.installed ? '' : '<small>보관검체실 분리 SQL 적용 후 설정할 수 있습니다.</small>'}` : `<span>${esc(row.sme_name || '미지정')}</span><span class="lab-room-sme-summary">${esc(row.responsibilities || '업무 요약 미작성')}</span>`}</form>`
+      const options = row.room_key === 'microbiology' ? smePeople.filter((p) => isMicro(p)) : smePeople
+      return `<form class="lab-room-sme-row" data-lab-room-sme="${esc(row.room_key)}"><b>${esc(row.room_name)}${state.smeSyncReady && row.installed ? ` · 연동 장비 ${linked}건` : ''}</b>${admin ? `<select name="person_id" aria-label="${esc(row.room_name)} SME" required ${state.smeSyncReady && row.installed ? '' : 'disabled'}><option value="">${row.sme_name ? `기존: ${esc(row.sme_name)} · 인원 확인 필요` : 'SME 선택'}</option>${options.map((p) => `<option value="${p.id}" ${matched?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${esc(p.team)}</option>`).join('')}</select><textarea name="responsibilities" aria-label="${esc(row.room_name)} 담당 업무 요약" maxlength="300" rows="2" placeholder="담당 업무를 간략히 입력" ${row.installed ? '' : 'disabled'}>${esc(row.responsibilities)}</textarea><button type="submit" class="secondary" ${state.smeSyncReady && row.installed ? '' : 'disabled'}>저장</button>${row.installed ? '' : '<small>실별 SME 연동 SQL 적용 후 설정할 수 있습니다.</small>'}` : `<span>${esc(row.sme_name || '미지정')}</span><span class="lab-room-sme-summary">${esc(row.responsibilities || '업무 요약 미작성')}</span>`}</form>`
     }).join('')}</div></section>`
   }
   async function saveRoomSme(event) {
@@ -980,14 +982,14 @@ export function createLabManagement(supabase, currentProfile) {
     let result = changingKind && assignedPeople.length
       ? await supabase.rpc('lab_change_duty_kind', { p_duty_id: id, p_values: payload,
           p_reason: String(data.get('type_change_reason') || '').trim(), p_effective_date: data.get('type_change_date') })
-      : id ? await supabase.from('lab_duties').update(payload).eq('id', id).select('min_level').single()
-        : await supabase.from('lab_duties').insert(payload).select('min_level').single()
+      : id ? await supabase.from('lab_duties').update(payload).eq('id', id).select('id,min_level').single()
+        : await supabase.from('lab_duties').insert(payload).select('id,min_level').single()
     if (!id && result.error?.code === '23505') {
       const { data: current, error: listError } = await supabase.from('lab_duties').select('code').eq('year', state.year)
       if (!listError) {
         payload.code = nextDutyCode(selectedKind, (current || []).map((d) => d.code))
         form.elements.code.value = payload.code
-        result = await supabase.from('lab_duties').insert(payload).select('min_level').single()
+        result = await supabase.from('lab_duties').insert(payload).select('id,min_level').single()
       }
     }
     button.disabled = false
@@ -996,6 +998,21 @@ export function createLabManagement(supabase, currentProfile) {
     if (savedDuty.min_level !== selectedLevel) {
       await load()
       return alert(`선택한 최소 Level이 저장 과정에서 ${savedDuty.min_level ?? '미정'}으로 변경되었습니다. Supabase의 이전 아침업무 고정 규칙이 남아 있습니다. SQL Editor에서 최신 아침업무 Level 수정 SQL을 실행해 주세요.`)
+    }
+    if (state.smeSyncReady && selectedKind === 'equipment' && payload.active && payload.room_key !== 'manual') {
+      const { data: sync, error: syncError } = await supabase.rpc('lab_sync_duty_primary', {
+        p_duty_id: savedDuty.id,
+        p_effective_date: state.year === new Date().getFullYear() ? today() : `${state.year}-01-01`,
+      })
+      if (syncError) {
+        root.querySelector('#labDutyDialog').close()
+        await load()
+        return alert(`업무 조건은 저장했지만 정 담당 자동 반영에 실패했습니다: ${syncError.message}${syncError.code === 'PGRST202' ? '\nSupabase에 실별 SME 연동 보완 SQL을 적용해 주세요.' : ''}`)
+      }
+      state.notice = sync.status === 'updated' ? `${payload.title}: 정 담당을 ${sync.person_name} SME로 반영했습니다.`
+        : sync.status === 'no_sme' ? `${payload.title}: 업무는 저장했습니다. 연동 실의 SME를 지정하면 정 담당을 반영할 수 있습니다.`
+          : sync.status === 'duplicate' ? `${payload.title}: 업무는 저장했습니다. SME가 이미 부 담당이므로 중복 배정을 먼저 확인해 주세요.`
+            : ''
     }
     root.querySelector('#labDutyDialog').close()
     await load()
