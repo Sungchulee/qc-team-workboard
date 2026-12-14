@@ -323,7 +323,9 @@ export function createLabManagement(supabase, currentProfile) {
       }).sort((a, b) => b.score - a.score || a.from.name.localeCompare(b.from.name, 'ko-KR')) }
   }
   const isDailyEquipmentCheck = (d) => d.kind === 'equipment'
-    && /일일\s*점검|매일\s*점검|\bpH\b|수분|저울|\bKF[-‐‑–_ ]?\d|\bBN[-‐‑–_ ]?\d/i.test(`${d.title} ${d.detail || ''}`)
+    && !/할로겐\s*수분\s*측정기/i.test(d.title)
+    && (/일일\s*점검/.test(`${d.title} ${d.detail || ''}`)
+      || /^(?:pH\b|수분(?:\s|[(（]|$)|저울(?:\s|[(（]|$))/i.test(d.title.trim()))
   const morningWork = (personId) => state.assignments.filter((a) => a.person_id === personId)
     .map((a) => ({ a, d: dutiesById().get(a.duty_id) }))
     .filter(({ a, d }) => d?.active && (d.kind === 'daily' || (a.assignment_role === 'deputy' && isDailyEquipmentCheck(d))))
