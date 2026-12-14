@@ -122,6 +122,13 @@
 .lab-option-dialog > p { font-size: 13px; }
 .lab-option-rows { max-height: min(55vh, 520px); overflow: auto; margin: 12px 0; border-top: 1px solid #e3e9f1; }
 .lab-option-rows small { display: block; color: #64748b; margin-top: 3px; }
+.lab-option-entry { border-bottom: 1px solid #e3e9f1; }
+.lab-option-entry .lab-line { border: 0; }
+.lab-option-entry details { margin: -2px 0 10px; font-size: 12px; }
+.lab-option-entry summary { cursor: pointer; color: #1d4ed8; }
+.lab-option-entry ul { max-height: 210px; overflow: auto; margin: 7px 0 0; padding: 8px 8px 8px 26px; background: #f8fafc; border-radius: 7px; }
+.lab-option-entry li { padding: 4px 0; overflow-wrap: anywhere; }
+.lab-option-entry li small { display: inline; }
 .lab-proposal-dialog { width: min(1000px, calc(100vw - 24px)); }
 .lab-proposal-dialog .lab-proposal-list { max-height: 55vh; overflow: auto; border: 1px solid #dbe3ee; border-radius: 8px; padding: 12px; }
 .lab-proposal-dialog .lab-proposal-list h3 { margin: 14px 0 7px; }
