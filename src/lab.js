@@ -735,9 +735,11 @@ export function createLabManagement(supabase, currentProfile) {
     const dialog = root.querySelector('#labOptionDialog')
     const field = dialog.querySelector('#labOptionField').value
     dialog.querySelector('#labOptionRows').innerHTML = dutyValues(field).map((value) => {
-      const count = state.duties.filter((d) => d[field]?.trim() === value).length
+      const duties = state.duties.filter((d) => d[field]?.trim() === value)
+        .sort((a, b) => a.title.localeCompare(b.title, 'ko-KR', { numeric: true }))
+      const activeCount = duties.filter((d) => d.active).length
       const locked = protectedOption(field, value)
-      return `<div class="lab-line"><span>${esc(value)} <small>사용 중 ${count}건${locked ? ' · 자동 적용 항목' : ''}</small></span>${locked ? '' : `<button type="button" class="danger" data-lab-remove-option="${esc(value)}">삭제</button>`}</div>`
+      return `<div class="lab-option-entry"><div class="lab-line"><span><b>${esc(value)}</b><small>운영 중 ${activeCount}건 · 삭제된 업무 ${duties.length - activeCount}건${locked ? ' · 자동 적용 항목' : ''}</small></span>${locked ? '' : `<button type="button" class="danger" data-lab-remove-option="${esc(value)}">삭제</button>`}</div><details><summary>사용 업무 ${duties.length}건 보기</summary><ul>${duties.map((d) => `<li><b>${esc(d.code)}</b> · ${esc(d.title)} <small>${esc(KINDS[d.kind] || d.kind)}${d.active ? '' : ' · 삭제된 업무'}</small></li>`).join('')}</ul></details></div>`
     }).join('') || '<p class="lab-muted">등록된 항목이 없습니다.</p>'
     dialog.querySelectorAll('[data-lab-remove-option]').forEach((button) => {
       button.onclick = () => removeOption(field, button.dataset.labRemoveOption, button)
