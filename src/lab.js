@@ -67,8 +67,11 @@ export function createLabManagement(supabase, currentProfile) {
     .map(([slot, weight]) => `${slot}번 ${scoreText(Number(weight))}점`).join(' · ')
   const dutyFrequency = (d) => d.kind === 'equipment' ? EQUIPMENT_FREQUENCY : d.frequency
   const scoreText = (value) => Number(value.toFixed(2)).toLocaleString('ko-KR', { maximumFractionDigits: 2 })
-  const dutyAreas = () => [...new Set(state.duties.map((d) => d.area?.trim()).filter(Boolean))]
+  const dutyValues = (field) => [...new Set(state.duties.map((d) => d[field]?.trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, 'ko-KR', { numeric: true }))
+  const dutyOptions = (field, extra = []) => [...new Set([...extra, ...dutyValues(field)])]
+    .sort((a, b) => a.localeCompare(b, 'ko-KR', { numeric: true }))
+    .map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join('')
   const personMetrics = (id) => state.assignments.reduce((result, a) => {
     const d = state.duties.find((item) => item.id === a.duty_id && item.active)
     if (a.person_id === id && d) { result.count++; result.score += dutyWeight(d, a.assignment_role, a.slot) }
@@ -705,11 +708,13 @@ export function createLabManagement(supabase, currentProfile) {
       <input name="id" type="hidden" /><label>업무 ID<input name="code" maxlength="60" required readonly /><small>업무 유형과 운영 연도로 자동 부여됩니다. 등록 후에는 변경되지 않습니다.</small></label>
       <label>업무 유형<select name="kind">${TYPES.map((k) => `<option value="${k}">${KINDS[k]}</option>`).join('')}</select><small>유형을 바꿔도 기존 업무 ID는 유지됩니다. 배정된 담당자는 해제한 뒤 새 유형으로 다시 지정합니다.</small></label>
       <p id="labEquipmentRoleNote" class="lab-muted" hidden>기기 정 담당은 지정 소속의 SME/중간관리자, 부 담당은 시험자에서 선택합니다. 컴플라이언스팀을 대상으로 지정하면 해당 팀의 SME/중간관리자도 부 담당 후보에 포함됩니다.</p>
-      <label>업무명<input name="title" maxlength="200" required /></label><label>구역<select name="area"><option value="">구역 선택 (미지정)</option>${dutyAreas().map((area) => `<option value="${esc(area)}">${esc(area)}</option>`).join('')}<option value="__new__">+ 새 구역 입력</option></select></label>
+      <label>업무명<input name="title" maxlength="200" required /></label><label>구역<select name="area"><option value="">구역 선택 (미지정)</option>${dutyOptions('area')}<option value="__new__">+ 새 구역 입력</option></select></label>
       <label id="labDutyAreaOtherField" hidden>새 구역 이름<input name="area_other" maxlength="100" placeholder="예: 2층 이화학시험실" /></label>
       ${state.smeSyncReady ? `<label id="labDutyRoomField" hidden>기기 정 담당 연동 실<select name="room_key"><option value="">연동 실 선택</option>${ROOM_SME_ROOMS.map(([key, label]) => `<option value="${esc(key)}">${esc(label)}</option>`).join('')}<option value="manual">연동 안 함 · 직접 배정</option></select><small>장비의 실제 비치 실을 선택해 주세요. 대상 소속과 달라도 실 SME 변경 시 정 담당이 갱신되고 현황에 불일치로 표시됩니다.</small></label>` : ''}
-      <label>세부 분류<input name="category" maxlength="80" placeholder="청소/정리, 일반QC 등" /><small>아침업무 유형은 청소·정리·검토를 포함합니다. 기존 세부 분류는 청소/정리로 유지됩니다.</small></label>
-      <label>수행 주기<input name="frequency" maxlength="100" placeholder="매일 아침 / 월 1회" /><small>기기 정·부 업무는 시험기기 인수인계 자료 및 시험기기 LIMS 관리 참고로 통일됩니다.</small></label>
+      <label>세부 분류<select name="category"><option value="">분류 선택 (미지정)</option>${dutyOptions('category', ['청소/정리'])}<option value="__new__">+ 새 분류 입력</option></select><small>아침업무 유형은 청소·정리·검토를 포함하며 세부 분류는 청소/정리로 유지됩니다.</small></label>
+      <label id="labDutyCategoryOtherField" hidden>새 세부 분류<input name="category_other" maxlength="80" placeholder="예: 일반QC" /></label>
+      <label>수행 주기<select name="frequency"><option value="">주기 선택 (미지정)</option>${dutyOptions('frequency', [EQUIPMENT_FREQUENCY])}<option value="__new__">+ 새 주기 입력</option></select><small>기기 정·부 업무는 시험기기 인수인계 자료 및 시험기기 LIMS 관리 참고로 통일됩니다.</small></label>
+      <label id="labDutyFrequencyOtherField" hidden>새 수행 주기<input name="frequency_other" maxlength="500" placeholder="예: 매일 아침 / 월 1회" /></label>
       <label>가중치 (점)<input name="weight" type="number" min="0" max="100" step="0.01" required value="1" /><small>기존 업무는 기본 1점이며, 변경하면 담당자 합계에 즉시 반영됩니다.</small></label>
       ${state.slotWeightsReady ? '<label>순번별 가중치 (선택)<input name="slot_weights" placeholder="예: 1:0.3, 2:0.2" /><small>담당 순번별 점수가 다른 경우만 입력합니다. 빈칸은 위 기본 가중치를 적용합니다.</small></label>' : ''}
       <label>필요 인원<input name="slots" type="number" min="1" max="30" required value="1" /></label>
@@ -772,10 +777,13 @@ export function createLabManagement(supabase, currentProfile) {
     form.dataset.copyFrom = copy ? d.id : ''
     form.dataset.originalKind = copy ? '' : d?.kind || ''
     form.dataset.otherFrequency = d?.kind === 'equipment' ? '' : d?.frequency || ''
+    form.dataset.otherCategory = d?.kind === 'daily' ? '' : d?.category || ''
     dialog.querySelector('#labDutyHeading').textContent = copy ? `${d.title} · 복사 등록` : d ? '부업무 수정' : '부업무 등록'
-    for (const key of ['code','kind','title','category','frequency','slots','min_level','weight','detail']) {
+    for (const key of ['code','kind','title','slots','min_level','weight','detail']) {
       if (d) form.elements[key].value = d[key] ?? ''
     }
+    setDutySelect(form, 'category', d?.category || '')
+    setDutySelect(form, 'frequency', d?.frequency || '')
     const area = d?.area || ''
     form.elements.area.value = area
     if (area && form.elements.area.value !== area) {
@@ -800,8 +808,22 @@ export function createLabManagement(supabase, currentProfile) {
     dialog.showModal()
     if (copy) { form.elements.title.focus(); form.elements.title.select() }
   }
-  const selectedArea = (form) => form.elements.area.value === '__new__'
-    ? form.elements.area_other.value.trim() : form.elements.area.value
+  const selectedDutyValue = (form, field) => form.elements[field].value === '__new__'
+    ? form.elements[`${field}_other`].value.trim() : form.elements[field].value
+  const selectedArea = (form) => selectedDutyValue(form, 'area')
+  function syncDutySelect(form, field) {
+    const custom = form.elements[field].value === '__new__'
+    form.querySelector(`#labDuty${field === 'category' ? 'Category' : 'Frequency'}OtherField`).hidden = !custom
+    form.elements[`${field}_other`].required = custom && !form.elements[field].disabled
+  }
+  function setDutySelect(form, field, value) {
+    form.elements[field].value = value
+    if (value && form.elements[field].value !== value) {
+      form.elements[field].value = '__new__'
+      form.elements[`${field}_other`].value = value
+    } else form.elements[`${field}_other`].value = ''
+    syncDutySelect(form, field)
+  }
   function syncAreaField(form) {
     const custom = form.elements.area.value === '__new__'
     form.querySelector('#labDutyAreaOtherField').hidden = !custom
@@ -822,15 +844,20 @@ export function createLabManagement(supabase, currentProfile) {
     form.querySelector('#labMinLevelHelp').textContent = equipment
       ? '기기 정 담당은 Level 제한 없이 지정 소속의 SME/중간관리자 중에서 선택합니다. 이 최소 Level은 부 담당에게만 적용됩니다.'
       : '새 업무는 미정이 기본값입니다. 업무별로 선택하고 언제든 수정할 수 있습니다.'
-    form.elements.category.readOnly = daily
-    if (daily) form.elements.category.value = '청소/정리'
-    form.elements.frequency.readOnly = equipment
+    if (daily) {
+      if (selectedDutyValue(form, 'category') !== '청소/정리') form.dataset.otherCategory = selectedDutyValue(form, 'category')
+      setDutySelect(form, 'category', '청소/정리')
+    } else if (form.elements.category.disabled) setDutySelect(form, 'category', form.dataset.otherCategory || '')
+    form.elements.category.disabled = daily
+    syncDutySelect(form, 'category')
     if (equipment) {
-      if (form.elements.frequency.value !== EQUIPMENT_FREQUENCY) form.dataset.otherFrequency = form.elements.frequency.value
-      form.elements.frequency.value = EQUIPMENT_FREQUENCY
-    } else if (form.elements.frequency.value === EQUIPMENT_FREQUENCY) {
-      form.elements.frequency.value = form.dataset.otherFrequency || ''
+      if (selectedDutyValue(form, 'frequency') !== EQUIPMENT_FREQUENCY) form.dataset.otherFrequency = selectedDutyValue(form, 'frequency')
+      setDutySelect(form, 'frequency', EQUIPMENT_FREQUENCY)
+    } else if (form.elements.frequency.disabled) {
+      setDutySelect(form, 'frequency', form.dataset.otherFrequency || '')
     }
+    form.elements.frequency.disabled = equipment
+    syncDutySelect(form, 'frequency')
     const assignedCount = form.elements.id.value
       ? state.assignments.filter((a) => a.duty_id === form.elements.id.value).length : 0
     const changingAssigned = assignedCount > 0 && form.dataset.originalKind !== form.elements.kind.value
@@ -844,9 +871,13 @@ export function createLabManagement(supabase, currentProfile) {
   async function saveDuty(event) {
     event.preventDefault()
     const form = event.currentTarget, data = new FormData(form), id = data.get('id')
-    const payload = Object.fromEntries(['title','area','category','frequency','detail'].map((k) => [k, String(data.get(k) || '').trim()]))
+    const payload = Object.fromEntries(['title','detail'].map((k) => [k, String(data.get(k) || '').trim()]))
     payload.area = selectedArea(form)
     if (form.elements.area.value === '__new__' && !payload.area) return alert('새 구역 이름을 입력해 주세요.')
+    payload.category = selectedDutyValue(form, 'category')
+    payload.frequency = selectedDutyValue(form, 'frequency')
+    if (form.elements.category.value === '__new__' && !payload.category) return alert('새 세부 분류를 입력해 주세요.')
+    if (form.elements.frequency.value === '__new__' && !payload.frequency) return alert('새 수행 주기를 입력해 주세요.')
     payload.allowed_teams = data.getAll('allowed_teams').map((team) => String(team).trim()).join(',')
     payload.slots = Number(data.get('slots'))
     payload.weight = Number(data.get('weight'))
@@ -1150,6 +1181,8 @@ export function createLabManagement(supabase, currentProfile) {
       syncDailyFields(form)
     })
     root.querySelector('#labDutyForm [name="area"]')?.addEventListener('change', (event) => syncAreaField(event.currentTarget.form))
+    for (const field of ['category', 'frequency']) root.querySelector(`#labDutyForm [name="${field}"]`)
+      ?.addEventListener('change', (event) => syncDutySelect(event.currentTarget.form, field))
     root.querySelector('#labDutyForm [name="area_other"]')?.addEventListener('input', (event) => {
       const form = event.currentTarget.form
       if (state.smeSyncReady && form.elements.kind.value === 'equipment' && !form.elements.room_key.value)
