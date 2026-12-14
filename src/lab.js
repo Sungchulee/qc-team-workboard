@@ -276,7 +276,7 @@ export function createLabManagement(supabase, currentProfile) {
   function roomSmeSection() {
     const smePeople = state.people.filter((p) => isAvailable(p) && roleCategory(p.job_role) === 'SME/중간관리자')
       .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
-    return `<section class="lab-panel"><h2>실별 SME 지정 · ${state.year}</h2><p>SME를 저장하면 연동된 기기 정 담당도 갱신하고 변경이력에 기록합니다. 대상 소속과 다른 장비는 배정 후 ‘인원 변동 확인’에 표시됩니다. 부 담당은 그대로 둡니다.${!state.smeSyncReady ? ' 이 기능을 사용하려면 실별 SME 자동 연동 SQL을 적용해 주세요.' : ''}</p><div class="lab-room-sme-grid">${roomSmeRows().map((row) => {
+    return `<section class="lab-panel"><h2>실별 SME 지정 · ${state.year}</h2><p>SME를 저장하면 연동된 기기 정 담당도 갱신하고 변경이력에 기록합니다. 새 SME가 기존 부 담당이면 이전 정 담당과 정·부를 교체합니다. 대상 소속과 다른 장비는 배정 후 ‘인원 변동 확인’에 표시됩니다.${!state.smeSyncReady ? ' 이 기능을 사용하려면 실별 SME 자동 연동 SQL을 적용해 주세요.' : ''}</p><div class="lab-room-sme-grid">${roomSmeRows().map((row) => {
       const sameName = smePeople.filter((p) => p.name === row.sme_name)
       const matched = smePeople.find((p) => p.id === row.person_id) || (sameName.length === 1 ? sameName[0] : null)
       const linked = state.duties.filter((d) => d.active && d.kind === 'equipment' && d.room_key === row.room_key).length
@@ -299,7 +299,7 @@ export function createLabManagement(supabase, currentProfile) {
       p_effective_date: state.year === new Date().getFullYear() ? today() : `${state.year}-01-01` })
     button.disabled = false
     if (error) return alert(`실별 SME를 저장하지 못했습니다: ${error.message}`)
-    state.notice = `${room.room_name} SME를 저장하고 기기 정 담당 ${data.updated}건을 갱신했습니다.${data.mismatches?.length ? ` 대상 소속 불일치 ${data.mismatches.length}건을 인원 변동 확인에서 검토해 주세요.` : ''}${data.skipped?.length ? ` 중복 배정으로 제외된 장비 ${data.skipped.join(', ')}.` : ''}`
+    state.notice = `${room.room_name} SME를 저장하고 기기 정 담당 ${data.updated}건을 갱신했습니다.${data.swapped ? ` 이 중 ${data.swapped}건은 기존 정·부 담당을 교체했습니다.` : ''}${data.mismatches?.length ? ` 대상 소속 불일치 ${data.mismatches.length}건을 인원 변동 확인에서 검토해 주세요.` : ''}${data.skipped?.length ? ` 중복 배정으로 제외된 장비 ${data.skipped.join(', ')}.` : ''}`
     await load()
   }
   function workloadAdvice() {
@@ -1011,6 +1011,7 @@ export function createLabManagement(supabase, currentProfile) {
         return alert(`업무 조건은 저장했지만 정 담당 자동 반영에 실패했습니다: ${syncError.message}${syncError.code === 'PGRST202' ? '\nSupabase에 실별 SME 연동 보완 SQL을 적용해 주세요.' : ''}`)
       }
       state.notice = sync.status === 'updated' ? `${payload.title}: 정 담당을 ${sync.person_name} SME로 반영했습니다.`
+        : sync.status === 'swapped' ? `${payload.title}: 정 담당을 ${sync.person_name} SME로 반영하고 이전 정 담당을 부 담당으로 옮겼습니다.`
         : sync.status === 'no_sme' ? `${payload.title}: 업무는 저장했습니다. 연동 실의 SME를 지정하면 정 담당을 반영할 수 있습니다.`
           : sync.status === 'duplicate' ? `${payload.title}: 업무는 저장했습니다. SME가 이미 부 담당이므로 중복 배정을 먼저 확인해 주세요.`
             : ''
