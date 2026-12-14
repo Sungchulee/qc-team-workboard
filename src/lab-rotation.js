@@ -91,14 +91,19 @@ export function planLabYear({ people, duties, assignments, targetYear, mode = 'r
     for (const x of slots.filter(fixed)) {
       const id = priorFor(x.duty, x.role, x.slot)
       const p = byId.get(id)
-      const keepExistingPrimary = x.duty.kind === 'equipment' && x.role === 'primary' && available(p)
-        && micro(p) === microDuty(x.duty) && isSME(p) && teamAllowed(p, x.duty, x.role)
+      // Primary equipment owners are outside the annual rotation. Carry the
+      // exact prior assignment forward even when personnel attributes change;
+      // administrators review and change primary owners separately.
+      if (x.duty.kind === 'equipment' && x.role === 'primary') {
+        place(x.duty, x.role, x.slot, id)
+        continue
+      }
       const keepExistingFixed = (x.duty.fixed_only || microDuty(x.duty)
         || (x.duty.kind === 'pipette' && x.duty.category !== '일반QC')
         || ['DY-001','DY-002'].includes(x.duty.code)
         || (x.duty.kind === 'equipment' && x.role === 'deputy' && x.duty.allowed_teams.includes('컴플라이언스')))
         && available(p) && meetsLevel(p, x.duty, x.role) && teamAllowed(p, x.duty, x.role)
-      place(x.duty, x.role, x.slot, id && (keepExistingPrimary || keepExistingFixed || eligible(p, x.duty, x.role)) ? id : null)
+      place(x.duty, x.role, x.slot, id && (keepExistingFixed || eligible(p, x.duty, x.role)) ? id : null)
     }
   }
   const flexible = slots.filter((x) => mode === 'fill' ? !priorFor(x.duty, x.role, x.slot) && !fixed(x) : !fixed(x))
