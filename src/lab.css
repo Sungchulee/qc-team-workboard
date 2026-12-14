@@ -31,6 +31,7 @@
 .lab-dialog .error { color: #b42318; font-size: 13px; margin: 0; }
 .lab-save-notice { border: 1px solid #86c9a3; border-radius: 8px; background: #edfaf1; color: #166534; padding: 10px 14px; font-size: 13px; }
 .lab-metrics, .lab-kind-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.lab-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .lab-kind-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .lab-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; border: 1px solid #dbe3ee; border-radius: 12px; padding: 16px; background: white; color: #172b4d; text-align: left; }
 .lab-stat small, .lab-stat span { color: #64748b; font-size: 12px; }
@@ -163,7 +164,7 @@
 .lab-publish-badge.published { background: #dcfce7; color: #166534; }
 .lab-print-controls button { margin-right: 8px; }
 .lab-print-only { display: none; }
-@media(max-width: 1000px) { .lab-kind-grid { grid-template-columns: repeat(3, 1fr); } .lab-columns { grid-template-columns: 1fr; } .track-nav { order: 3; width: 100%; } .topbar { flex-wrap: wrap; height: auto; min-height: 58px; gap: 6px; padding-top: 6px; padding-bottom: 6px; } }
+@media(max-width: 1000px) { .lab-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lab-kind-grid { grid-template-columns: repeat(3, 1fr); } .lab-columns { grid-template-columns: 1fr; } .track-nav { order: 3; width: 100%; } .topbar { flex-wrap: wrap; height: auto; min-height: 58px; gap: 6px; padding-top: 6px; padding-bottom: 6px; } }
 @media(max-width: 650px) { #labTrack { padding: 12px; } .lab-metrics, .lab-kind-grid { grid-template-columns: repeat(2, 1fr); } .lab-person-form { grid-template-columns: 1fr; } .lab-person-form .lab-wide { grid-column: auto; } .lab-room-sme-row { flex-wrap: wrap; } .lab-room-sme-row b { width: 100%; } .lab-room-sme-row textarea, .lab-room-sme-summary { flex-basis: 100%; } .lab-advice-heading { flex-wrap: wrap; } .lab-advice-group summary { padding: 10px; } .lab-advice-content { padding: 4px 10px 10px; } }
 @page { size: A3 landscape; margin: 8mm; }
 @page labDuty { size: A3 portrait; margin: 6mm; }
