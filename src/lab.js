@@ -239,7 +239,7 @@ export function createLabManagement(supabase, currentProfile) {
     } else {
       root.innerHTML = `<section class="lab-shell">${controls()}${state.notice ? `<p class="lab-save-notice" role="status">${esc(state.notice)}</p>` : ''}${state.tab === 'overview' ? overview()
         : state.tab === 'duties' ? dutiesView() : state.tab === 'people' ? peopleView()
-          : state.tab === 'smes' ? roomSmeSection() : state.tab === 'history' ? historyView() : printView()}</section>${admin ? assignmentDialog() + dutyDialog() + proposalDialog() : ''}`
+          : state.tab === 'smes' ? roomSmeSection() : state.tab === 'history' ? historyView() : printView()}</section>${admin ? assignmentDialog() + dutyDialog() + optionDialog() + proposalDialog() : ''}`
     }
     root.querySelector('[data-lab-refresh]').onclick = () => { state.notice = ''; load() }
     root.querySelectorAll('[data-lab-tab]').forEach((b) => { b.onclick = () => { state.notice = ''; state.tab = b.dataset.labTab; render() } })
@@ -487,7 +487,7 @@ export function createLabManagement(supabase, currentProfile) {
     && `${d.code} ${d.title} ${d.area} ${d.category} ${d.detail} ${state.assignments.filter((a) => a.duty_id === d.id).map((a) => name(a.person_id)).join(' ')}`.toLowerCase().includes(state.search.toLowerCase()))
   function dutiesView() {
     const filtered = filteredDuties()
-    return `<section class="lab-panel"><div class="lab-filters"><label>업무 유형 <select id="labKind"><option value="all">전체</option>${TYPES.map((k) => `<option value="${k}" ${state.kind === k ? 'selected' : ''}>${KINDS[k]}</option>`).join('')}</select></label><label>검색 <input id="labSearch" value="${esc(state.search)}" placeholder="업무명·관리번호·구역" /></label><span id="labDutyCount">${filtered.length}건</span>${admin ? `<label class="lab-check"><input id="labShowInactiveDuties" type="checkbox" ${state.showInactiveDuties ? 'checked' : ''} /> 삭제된 업무 표시</label><button class="primary" data-lab-add-duty>+ 부업무 등록</button>` : ''}</div>
+    return `<section class="lab-panel"><div class="lab-filters"><label>업무 유형 <select id="labKind"><option value="all">전체</option>${TYPES.map((k) => `<option value="${k}" ${state.kind === k ? 'selected' : ''}>${KINDS[k]}</option>`).join('')}</select></label><label>검색 <input id="labSearch" value="${esc(state.search)}" placeholder="업무명·관리번호·구역" /></label><span id="labDutyCount">${filtered.length}건</span>${admin ? `<label class="lab-check"><input id="labShowInactiveDuties" type="checkbox" ${state.showInactiveDuties ? 'checked' : ''} /> 삭제된 업무 표시</label><button class="secondary" data-lab-manage-options>드롭다운 항목 관리</button><button class="primary" data-lab-add-duty>+ 부업무 등록</button>` : ''}</div>
       <p class="lab-muted">아침업무는 청소·정리·검토를 포함합니다. 기기 부 담당은 매일 아침 해당 장비 주변 청소와 점검을 수행합니다.</p><div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>ID</th><th>구역</th><th>업무 · 조건</th><th>주기</th><th>담당자</th></tr></thead><tbody id="labDutyRows">${filtered.map(dutyRow).join('') || '<tr><td colspan="5">검색 결과가 없습니다.</td></tr>'}</tbody></table></div></section>`
   }
   function updateDutyRows() {
@@ -724,6 +724,37 @@ export function createLabManagement(supabase, currentProfile) {
       <div id="labTypeChangeFields" hidden><p id="labTypeChangeSummary"></p><label>유형 변경 적용일<input name="type_change_date" type="date" /></label><label>유형 변경 사유<input name="type_change_reason" maxlength="300" placeholder="예: 업무 분류 재정비" /></label></div>
       <p class="lab-muted">복사 등록 시 업무 조건만 가져오며 담당자는 새로 배정합니다. 등록 후 업무 ID는 변경할 수 없습니다.</p>
       <div class="modal-actions"><button type="button" class="danger" data-lab-delete-duty hidden>업무 삭제</button><button type="button" class="secondary" data-lab-duty-cancel>취소</button><button type="submit" class="primary">업무 저장</button></div></form></dialog>`
+  }
+  const OPTION_FIELDS = { area: '구역', category: '세부 분류', frequency: '수행 주기' }
+  const protectedOption = (field, value) => (field === 'category' && value === '청소/정리')
+    || (field === 'frequency' && value === EQUIPMENT_FREQUENCY)
+  function optionDialog() {
+    return `<dialog id="labOptionDialog" class="lab-dialog lab-option-dialog"><h2>드롭다운 항목 관리 · ${state.year}</h2><p class="lab-muted">항목을 삭제하면 이 연도 업무의 해당 값만 미지정으로 바뀝니다. 업무와 담당자 배정은 유지됩니다.</p><label>관리할 항목 <select id="labOptionField">${Object.entries(OPTION_FIELDS).map(([field, label]) => `<option value="${field}">${label}</option>`).join('')}</select></label><div id="labOptionRows" class="lab-option-rows"></div><div class="modal-actions"><button type="button" class="secondary" data-lab-option-close>닫기</button></div></dialog>`
+  }
+  function updateOptionRows() {
+    const dialog = root.querySelector('#labOptionDialog')
+    const field = dialog.querySelector('#labOptionField').value
+    dialog.querySelector('#labOptionRows').innerHTML = dutyValues(field).map((value) => {
+      const count = state.duties.filter((d) => d[field]?.trim() === value).length
+      const locked = protectedOption(field, value)
+      return `<div class="lab-line"><span>${esc(value)} <small>사용 중 ${count}건${locked ? ' · 자동 적용 항목' : ''}</small></span>${locked ? '' : `<button type="button" class="danger" data-lab-remove-option="${esc(value)}">삭제</button>`}</div>`
+    }).join('') || '<p class="lab-muted">등록된 항목이 없습니다.</p>'
+    dialog.querySelectorAll('[data-lab-remove-option]').forEach((button) => {
+      button.onclick = () => removeOption(field, button.dataset.labRemoveOption, button)
+    })
+  }
+  async function removeOption(field, value, button) {
+    if (!admin || !OPTION_FIELDS[field] || protectedOption(field, value)) return
+    const matching = state.duties.filter((d) => d[field]?.trim() === value)
+    if (!matching.length) return
+    if (!confirm(`${state.year}년 ${OPTION_FIELDS[field]} ‘${value}’ 항목을 삭제하시겠습니까?\n사용 중인 업무 ${matching.length}건의 ${OPTION_FIELDS[field]} 값이 미지정으로 바뀝니다. 담당자 배정은 유지되며, 게시 확정 상태라면 검토 상태로 전환됩니다.`)) return
+    button.disabled = true
+    const { data, error } = await supabase.from('lab_duties').update({ [field]: '' })
+      .eq('year', state.year).in('id', matching.map((d) => d.id)).select('id')
+    if (error) { button.disabled = false; return alert(`항목을 삭제하지 못했습니다: ${error.message}`) }
+    if (!data?.length) { button.disabled = false; return alert('변경된 업무가 없습니다. 새로고침 후 다시 확인해 주세요.') }
+    state.notice = `${OPTION_FIELDS[field]} ‘${value}’ 항목을 삭제했습니다. 업무 ${data.length}건을 미지정으로 변경했습니다.`
+    await load()
   }
   function proposalDialog() {
     return `<dialog id="labProposalDialog" class="lab-dialog lab-proposal-dialog"><div class="form"><h2 id="labProposalTitle"></h2><div id="labProposalSummary"></div><div id="labProposalRows" class="lab-proposal-list"></div><div class="modal-actions"><button type="button" class="secondary" data-lab-proposal-cancel>닫기</button><button type="button" class="primary" data-lab-proposal-save>추천안 확정</button></div></div></dialog>`
@@ -1170,6 +1201,14 @@ export function createLabManagement(supabase, currentProfile) {
     root.querySelector('#labAssignForm')?.addEventListener('submit', saveAssignment)
     root.querySelector('[data-lab-cancel]')?.addEventListener('click', () => root.querySelector('#labAssignDialog').close())
     root.querySelector('[data-lab-add-duty]')?.addEventListener('click', () => openDuty())
+    root.querySelector('[data-lab-manage-options]')?.addEventListener('click', () => {
+      const dialog = root.querySelector('#labOptionDialog')
+      dialog.querySelector('#labOptionField').value = 'area'
+      updateOptionRows()
+      dialog.showModal()
+    })
+    root.querySelector('#labOptionField')?.addEventListener('change', updateOptionRows)
+    root.querySelector('[data-lab-option-close]')?.addEventListener('click', () => root.querySelector('#labOptionDialog').close())
     root.querySelectorAll('[data-lab-edit-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labEditDuty)) })
     root.querySelectorAll('[data-lab-copy-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labCopyDuty), true) })
     root.querySelector('#labDutyForm')?.addEventListener('submit', saveDuty)
