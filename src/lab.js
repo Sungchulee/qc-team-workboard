@@ -50,7 +50,7 @@ const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 export function createLabManagement(supabase, currentProfile) {
-  const state = { people: [], duties: [], assignments: [], events: [], years: [], roomSmes: [], roomSmesReady: true, smeSyncReady: false, slotWeightsReady: false, year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personSearch: '', showInactiveDuties: false, showArchivedHistory: false, personId: '', personFilter: '시험자', selectedPersonIds: new Set(), loaded: false, error: '', notice: '', showHidden: false, proposal: null }
+  const state = { people: [], duties: [], assignments: [], events: [], years: [], roomSmes: [], roomSmesReady: true, smeSyncReady: false, slotWeightsReady: false, morningFlagReady: false, year: 2027, published: false, tab: 'overview', kind: 'all', search: '', personSearch: '', showInactiveDuties: false, showArchivedHistory: false, personId: '', personFilter: '시험자', selectedPersonIds: new Set(), loaded: false, error: '', notice: '', showHidden: false, proposal: null }
   const root = document.querySelector('#labTrack')
   const admin = currentProfile.role === 'admin'
   const guest = currentProfile.role === 'guest'
@@ -187,7 +187,7 @@ export function createLabManagement(supabase, currentProfile) {
   async function load() {
     root.innerHTML = '<div class="loading">시험실관리 자료를 불러오는 중입니다…</div>'
     try {
-      const [people, duties, assignments, events, years, roomSmesResult, roomSmeSummaryReady, slotWeightsReady, smeDutyRoomReady, smePersonReady] = await Promise.all([
+      const [people, duties, assignments, events, years, roomSmesResult, roomSmeSummaryReady, slotWeightsReady, smeDutyRoomReady, smePersonReady, morningFlagsResult] = await Promise.all([
         readAll('lab_people', (q) => q.order(guest ? 'name' : 'source_code')),
         readAll('lab_duties', (q) => q.eq('year', state.year).order('code')),
         readAll('lab_assignments', (q) => q.order('id')),
@@ -203,10 +203,17 @@ export function createLabManagement(supabase, currentProfile) {
           .then(({ error }) => !error, () => false),
         supabase.from('lab_room_smes').select('person_id').limit(1)
           .then(({ error }) => !error, () => false),
+        guest ? readAll('lab_morning', (q) => q.order('id'))
+          .then((data) => ({ data, ready: true }), () => ({ data: [], ready: false }))
+          : supabase.from('lab_duties').select('morning_required').limit(1)
+            .then(({ error }) => ({ data: [], ready: !error }), () => ({ data: [], ready: false })),
       ])
       state.people = people
       state.selectedPersonIds = new Set([...state.selectedPersonIds].filter((id) => people.some((p) => p.id === id && !p.is_hidden)))
-      state.duties = duties
+      state.morningFlagReady = morningFlagsResult.ready
+      const morningFlags = new Map(morningFlagsResult.data.map((d) => [d.id, d.morning_required]))
+      state.duties = guest && state.morningFlagReady
+        ? duties.map((d) => ({ ...d, morning_required: morningFlags.get(d.id) ?? false })) : duties
       if (!people.some((p) => p.id === state.personId)) state.personId = people[0]?.id || ''
       const ids = new Set(duties.map((d) => d.id))
       state.assignments = assignments.filter((a) => ids.has(a.duty_id))
@@ -313,7 +320,7 @@ export function createLabManagement(supabase, currentProfile) {
             return score - recipientScore > weight
               && Math.abs(score - weight - average) + Math.abs(recipientScore + weight - average)
                 < Math.abs(score - average) + Math.abs(recipientScore - average) - 1e-9
-              && (!(d.kind === 'daily' || (a.assignment_role === 'deputy' && isDailyEquipmentCheck(d))) || morningWork(to.id).length < 2)
+              && (!isMorningAssignment(a, d) || morningWork(to.id).length < 2)
               && isEligible(to, d, a.assignment_role, a.slot)
           }).map((to) => ({ a, d, to, weight,
             remainingGap: Math.abs(score - personMetrics(to.id).score - 2 * weight) }))
@@ -326,9 +333,13 @@ export function createLabManagement(supabase, currentProfile) {
     && !/할로겐\s*수분\s*측정기/i.test(d.title)
     && (/일일\s*점검/.test(`${d.title} ${d.detail || ''}`)
       || /^(?:pH\b|수분(?:\s|[(（]|$)|저울(?:\s|[(（]|$))/i.test(d.title.trim()))
+  const isMorningDuty = (d) => state.morningFlagReady ? Boolean(d.morning_required)
+    : d.kind === 'daily' || isDailyEquipmentCheck(d)
+  const isMorningAssignment = (a, d) => isMorningDuty(d)
+    && (d.kind !== 'equipment' || a.assignment_role === 'deputy')
   const morningWork = (personId) => state.assignments.filter((a) => a.person_id === personId)
     .map((a) => ({ a, d: dutiesById().get(a.duty_id) }))
-    .filter(({ a, d }) => d?.active && (d.kind === 'daily' || (a.assignment_role === 'deputy' && isDailyEquipmentCheck(d))))
+    .filter(({ a, d }) => d?.active && isMorningAssignment(a, d))
   const morningTesters = () => state.people.filter((p) => isAvailable(p) && roleCategory(p.job_role) === '시험자' && !isMicro(p)
     && !(p.recommendation_excluded ?? p.job_role.includes('지원업무')))
   function morningAdvice() {
@@ -355,8 +366,7 @@ export function createLabManagement(supabase, currentProfile) {
       .sort((a, b) => personMetrics(a.id).score - personMetrics(b.id).score || a.name.localeCompare(b.name, 'ko-KR'))
       .map((to) => {
         const candidates = []
-        for (const d of state.duties.filter((d) => d.active && !d.fixed_only
-          && (d.kind === 'daily' || isDailyEquipmentCheck(d)))) {
+        for (const d of state.duties.filter((d) => d.active && !d.fixed_only && isMorningDuty(d))) {
           const role = roleOf(d)
           for (let slot = 1; slot <= d.slots; slot++) {
             const a = assigned(d, role, slot)
@@ -437,7 +447,8 @@ export function createLabManagement(supabase, currentProfile) {
     const morningRows = morning.length ? morning.map(({ from, duties, move }) => {
       const daily = duties.filter(({ d }) => d.kind === 'daily')
       const equipment = duties.filter(({ d }) => d.kind === 'equipment')
-      return `<div class="lab-line"><span><b>${esc(from.name)} · 아침 시간대 ${duties.length}건 중복</b><br>${daily.length ? `아침업무 ${daily.length}건: ${daily.map(({ d }) => esc(d.title)).join(' · ')}` : ''}${daily.length && equipment.length ? '<br>' : ''}${equipment.length ? `장비 일일점검 ${equipment.length}건: ${equipment.map(({ d }) => esc(d.title)).join(' · ')}` : ''}${move ? `<br>이관 권고: ${esc(move.d.title)} → ${esc(move.to.name)} (${scoreText(personMetrics(move.to.id).score)}점)` : '<br>현재 적격한 이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.a.slot}" data-lab-role="${move.a.assignment_role}" data-lab-target="${move.to.id}">이관 검토</button>` : ''}</div>`
+      const other = duties.filter(({ d }) => !['daily', 'equipment'].includes(d.kind))
+      return `<div class="lab-line"><span><b>${esc(from.name)} · 아침 시간대 ${duties.length}건 중복</b><br>${daily.length ? `아침업무 ${daily.length}건: ${daily.map(({ d }) => esc(d.title)).join(' · ')}` : ''}${daily.length && equipment.length ? '<br>' : ''}${equipment.length ? `장비 업무 ${equipment.length}건: ${equipment.map(({ d }) => esc(d.title)).join(' · ')}` : ''}${other.length ? `<br>기타 체크 업무 ${other.length}건: ${other.map(({ d }) => esc(d.title)).join(' · ')}` : ''}${move ? `<br>이관 권고: ${esc(move.d.title)} → ${esc(move.to.name)} (${scoreText(personMetrics(move.to.id).score)}점)` : '<br>현재 적격한 이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.a.slot}" data-lab-role="${move.a.assignment_role}" data-lab-target="${move.to.id}">이관 검토</button>` : ''}</div>`
     }).join('') : '<p>아침 시간대 중복 배정이 없습니다.</p>'
     const morningGapRows = morningGaps.length ? morningGaps.map(({ to, move }) =>
       `<div class="lab-line"><span><b>${esc(to.name)} · 아침 시간대 업무 0건</b> (${scoreText(personMetrics(to.id).score)}점)${move ? `<br>${move.from ? `이관 권고: ${esc(move.from.name)} → ${esc(to.name)}` : `빈자리 배정 권고: ${esc(to.name)}`} · ${esc(move.d.title)} (${esc(move.d.area || '구역 미지정')})` : '<br>현재 적격한 빈자리·이관 후보 없음 · 수동 검토 필요'}</span>${admin && move ? `<button class="secondary" data-lab-open="${move.d.id}" data-lab-slot="${move.slot}" data-lab-role="${move.role}" data-lab-target="${to.id}">배정 검토</button>` : ''}</div>`
@@ -466,7 +477,7 @@ export function createLabManagement(supabase, currentProfile) {
       <div class="lab-advice-groups">${recommendationGroups.map((group) => `<details class="lab-advice-group" ${group.key === openGroup ? 'open' : ''}><summary><span><b>${group.title}</b><small>${group.summary}</small></span><strong class="${group.count ? 'has-issues' : ''}">${group.count}건</strong></summary><div class="lab-advice-content">${group.content}</div></details>`).join('')}</div>
       <details class="lab-advice-rules"><summary>권고 기준 보기</summary><ul>
         <li>일반 QC 재직 시험자만 비교하며 미생물팀과 일반 추천 제외 인원은 제외합니다.</li>
-        <li>아침업무와 장비 일일점검은 합계 3건부터 권고하고, 0건인 시험자도 표시합니다.</li>
+        <li>‘아침 시간대 업무’로 체크한 배정을 합쳐 3건부터 권고하고, 체크된 업무가 0건인 시험자도 표시합니다.</li>
         <li>피펫은 3건부터, 두 대 묶음 HPLC와 저울 및 pH·수분은 각각 2건부터 권고합니다. 단독 HPLC 한 대는 중복 판단에서 제외합니다.</li>
         <li>가중치는 제품분석팀·원자재분석팀의 Level 4 이상 시험자를 비교하여 평균의 ±10%를 벗어나면 표시합니다. 이관 후보는 낮은 점수 순서와 소속·Level·참여 자격·아침 시간대 최대 2건을 함께 확인합니다.</li>
       </ul></details>
@@ -480,7 +491,7 @@ export function createLabManagement(supabase, currentProfile) {
     const role = roleOf(d)
     const cell = (r, slot) => { const a = assigned(d, r, slot); const p = a && peopleById().get(a.person_id)
       return `<span class="lab-assignee ${p && !isAvailable(p) ? 'lab-invalid' : ''}">${p ? esc(p.name) : '<em>미배정</em>'}</span>${admin ? `<button class="lab-edit" data-lab-open="${d.id}" data-lab-slot="${slot}" data-lab-role="${r}">${a ? '변경' : '배정'}</button>` : ''}` }
-    return `<tr class="${d.active ? '' : 'lab-disabled'}"><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td><b>${esc(d.title)}</b><small>${d.kind === 'equipment' ? `가중치 정 0점 · 부 ${scoreText(dutyWeight(d, 'deputy'))}점` : `가중치 ${scoreText(dutyWeight(d))}점`}${slotWeightText(d) ? ` · 자리별 ${esc(slotWeightText(d))}` : ''} · ${d.kind === 'equipment' ? '부 담당 최소 Level' : '최소 Level'} ${d.min_level ?? '미정'} · ${esc(d.category)}${d.detail ? ` · ${esc(d.detail)}` : ''}${d.kind === 'equipment' ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}</small></td>
+    return `<tr class="${d.active ? '' : 'lab-disabled'}"><td>${esc(d.code)}</td><td>${esc(d.area)}</td><td><b>${esc(d.title)}</b><small>${d.kind === 'equipment' ? `가중치 정 0점 · 부 ${scoreText(dutyWeight(d, 'deputy'))}점` : `가중치 ${scoreText(dutyWeight(d))}점`}${slotWeightText(d) ? ` · 자리별 ${esc(slotWeightText(d))}` : ''} · ${d.kind === 'equipment' ? '부 담당 최소 Level' : '최소 Level'} ${d.min_level ?? '미정'} · ${esc(d.category)}${d.detail ? ` · ${esc(d.detail)}` : ''}${d.kind === 'equipment' ? ` · ${esc(EQUIPMENT_MORNING)}` : ''}</small>${state.morningFlagReady ? admin && d.active ? `<label class="lab-morning-check"><input type="checkbox" data-lab-morning-toggle="${d.id}" ${d.morning_required ? 'checked' : ''} /> 아침 시간대 업무</label>` : d.morning_required ? '<small>✓ 아침 시간대 업무</small>' : '' : ''}</td>
       <td>${esc(dutyFrequency(d))}${admin ? `<button class="lab-edit" data-lab-edit-duty="${d.id}">업무 수정</button><button class="lab-edit" data-lab-copy-duty="${d.id}">복사해 등록</button>` : ''}</td><td>${d.kind === 'equipment' ? `<div class="lab-assignment">정 ${cell('primary', 1)}</div>` : ''}
       ${Array.from({ length: d.slots }, (_, i) => `<div class="lab-assignment">${d.kind === 'equipment' ? '부 ' : d.slots > 1 ? `${i + 1} ` : ''}${cell(role, i + 1)}</div>`).join('')}</td></tr>`
   }
@@ -490,7 +501,7 @@ export function createLabManagement(supabase, currentProfile) {
   function dutiesView() {
     const filtered = filteredDuties()
     return `<section class="lab-panel"><div class="lab-filters"><label>업무 유형 <select id="labKind"><option value="all">전체</option>${TYPES.map((k) => `<option value="${k}" ${state.kind === k ? 'selected' : ''}>${KINDS[k]}</option>`).join('')}</select></label><label>검색 <input id="labSearch" value="${esc(state.search)}" placeholder="업무명·관리번호·구역" /></label><span id="labDutyCount">${filtered.length}건</span>${admin ? `<label class="lab-check"><input id="labShowInactiveDuties" type="checkbox" ${state.showInactiveDuties ? 'checked' : ''} /> 삭제된 업무 표시</label><button class="secondary" data-lab-manage-options>드롭다운 항목 관리</button><button class="primary" data-lab-add-duty>+ 부업무 등록</button>` : ''}</div>
-      <p class="lab-muted">아침업무는 청소·정리·검토를 포함합니다. 기기 부 담당은 매일 아침 해당 장비 주변 청소와 점검을 수행합니다.</p><div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>ID</th><th>구역</th><th>업무 · 조건</th><th>주기</th><th>담당자</th></tr></thead><tbody id="labDutyRows">${filtered.map(dutyRow).join('') || '<tr><td colspan="5">검색 결과가 없습니다.</td></tr>'}</tbody></table></div></section>`
+      <p class="lab-muted">아침업무는 청소·정리·검토를 포함합니다. ‘아침 시간대 업무’를 체크하면 현황의 0건·중복 권고에 반영됩니다.${admin && !state.morningFlagReady ? ' 이 체크 기능은 Supabase 아침업무 설정 SQL을 적용하면 나타납니다.' : ''} 기기 부 담당은 매일 아침 해당 장비 주변 청소와 점검을 수행합니다.</p><div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>ID</th><th>구역</th><th>업무 · 조건</th><th>주기</th><th>담당자</th></tr></thead><tbody id="labDutyRows">${filtered.map(dutyRow).join('') || '<tr><td colspan="5">검색 결과가 없습니다.</td></tr>'}</tbody></table></div></section>`
   }
   function updateDutyRows() {
     const rows = filteredDuties()
@@ -715,6 +726,7 @@ export function createLabManagement(supabase, currentProfile) {
       <label id="labDutyCategoryOtherField" hidden>새 세부 분류<input name="category_other" maxlength="80" placeholder="예: 일반QC" /></label>
       <label>수행 주기<select name="frequency"><option value="">주기 선택 (미지정)</option>${dutyOptions('frequency', [EQUIPMENT_FREQUENCY])}<option value="__new__">+ 새 주기 입력</option></select><small>기기 정·부 업무는 시험기기 인수인계 자료 및 시험기기 LIMS 관리 참고로 통일됩니다.</small></label>
       <label id="labDutyFrequencyOtherField" hidden>새 수행 주기<input name="frequency_other" maxlength="500" placeholder="예: 매일 아침 / 월 1회" /></label>
+      ${state.morningFlagReady ? '<label class="lab-check"><input name="morning_required" type="checkbox" /> 아침 시간대 업무 <small>현황의 아침 시간대 0건·중복 권고에 반영됩니다. 기기 정 담당은 이 권고에서 제외됩니다.</small></label>' : ''}
       <label>가중치 (점)<input name="weight" type="number" min="0" max="100" step="0.01" required value="1" /><small>기존 업무는 기본 1점이며, 변경하면 담당자 합계에 즉시 반영됩니다.</small></label>
       ${state.slotWeightsReady ? '<label>순번별 가중치 (선택)<input name="slot_weights" placeholder="예: 1:0.3, 2:0.2" /><small>담당 순번별 점수가 다른 경우만 입력합니다. 빈칸은 위 기본 가중치를 적용합니다.</small></label>' : ''}
       <label>필요 인원<input name="slots" type="number" min="1" max="30" required value="1" /></label>
@@ -833,6 +845,10 @@ export function createLabManagement(supabase, currentProfile) {
     form.querySelectorAll('[name="allowed_teams"]').forEach((input) => { input.checked = selectedTeams.has(input.value) })
     form.elements.fixed_only.checked = Boolean(d?.fixed_only)
     form.elements.active.checked = copy ? true : d ? d.active : true
+    if (state.morningFlagReady) {
+      form.elements.morning_required.checked = d ? Boolean(d.morning_required) : form.elements.kind.value === 'daily'
+      form.dataset.morningTouched = copy ? 'true' : ''
+    }
     dialog.querySelector('[data-lab-delete-duty]').hidden = copy || !d?.active
     form.elements.kind.disabled = false
     form.elements.type_change_date.value = state.year === new Date().getFullYear() ? today() : `${state.year}-01-01`
@@ -868,6 +884,8 @@ export function createLabManagement(supabase, currentProfile) {
   function syncDailyFields(form) {
     const daily = form.elements.kind.value === 'daily'
     const equipment = form.elements.kind.value === 'equipment'
+    if (state.morningFlagReady && !form.elements.id.value && !form.dataset.morningTouched)
+      form.elements.morning_required.checked = daily
     form.querySelector('#labEquipmentRoleNote').hidden = !equipment
     if (state.smeSyncReady) {
       form.querySelector('#labDutyRoomField').hidden = !equipment
@@ -940,6 +958,7 @@ export function createLabManagement(supabase, currentProfile) {
     }
     payload.fixed_only = data.get('fixed_only') === 'on'
     payload.active = data.get('active') === 'on'
+    if (state.morningFlagReady) payload.morning_required = form.elements.morning_required.checked
     payload.kind = selectedKind
     if (state.smeSyncReady) {
       payload.room_key = selectedKind === 'equipment' ? (String(data.get('room_key') || '') || null) : null
@@ -990,6 +1009,25 @@ export function createLabManagement(supabase, currentProfile) {
     if (error) return alert(`업무를 삭제하지 못했습니다: ${error.message}`)
     dialog.close()
     await load()
+  }
+  async function toggleMorningDuty(input) {
+    if (!admin || !state.morningFlagReady) return
+    const duty = state.duties.find((d) => d.id === input.dataset.labMorningToggle && d.active)
+    if (!duty) return
+    const requested = input.checked
+    const scrollTop = root.querySelector('.lab-table-scroll')?.scrollTop || 0
+    input.disabled = true
+    const { data, error } = await supabase.from('lab_duties').update({ morning_required: requested })
+      .eq('id', duty.id).select('morning_required').single()
+    if (error || data?.morning_required !== requested) {
+      input.checked = Boolean(duty.morning_required)
+      input.disabled = false
+      return alert(`아침 시간대 설정을 저장하지 못했습니다: ${error?.message || '저장 결과를 확인할 수 없습니다.'}`)
+    }
+    state.notice = `${duty.title}: 아침 시간대 업무 ${requested ? '체크' : '해제'}를 저장했습니다.`
+    await load()
+    const table = root.querySelector('.lab-table-scroll')
+    if (table) table.scrollTop = scrollTop
   }
   function openAssignment(button) {
     if (!admin) return
@@ -1196,6 +1234,9 @@ export function createLabManagement(supabase, currentProfile) {
       })
     }
     root.querySelector('#labShowInactiveDuties')?.addEventListener('change', (event) => { state.showInactiveDuties = event.target.checked; updateDutyRows() })
+    root.querySelector('#labDutyRows')?.addEventListener('change', (event) => {
+      if (event.target.matches('[data-lab-morning-toggle]')) toggleMorningDuty(event.target)
+    })
     root.querySelector('[data-lab-add-person]')?.addEventListener('click', addPerson)
     root.querySelector('[data-lab-delete-person]')?.addEventListener('click', deletePerson)
     root.querySelector('#labShowHidden')?.addEventListener('change', (e) => { state.showHidden = e.target.checked; render() })
@@ -1215,6 +1256,9 @@ export function createLabManagement(supabase, currentProfile) {
     root.querySelectorAll('[data-lab-edit-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labEditDuty)) })
     root.querySelectorAll('[data-lab-copy-duty]').forEach((b) => { b.onclick = () => openDuty(state.duties.find((d) => d.id === b.dataset.labCopyDuty), true) })
     root.querySelector('#labDutyForm')?.addEventListener('submit', saveDuty)
+    root.querySelector('#labDutyForm [name="morning_required"]')?.addEventListener('change', (event) => {
+      event.currentTarget.form.dataset.morningTouched = 'true'
+    })
     root.querySelector('#labDutyForm [name="kind"]')?.addEventListener('change', (event) => {
       const form = event.currentTarget.form
       if (!form.elements.id.value) form.elements.code.value = nextDutyCode(event.currentTarget.value)
