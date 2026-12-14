@@ -488,13 +488,11 @@ export function createLabManagement(supabase, currentProfile) {
   function dutiesView() {
     const filtered = filteredDuties()
     return `<section class="lab-panel"><div class="lab-filters"><label>업무 유형 <select id="labKind"><option value="all">전체</option>${TYPES.map((k) => `<option value="${k}" ${state.kind === k ? 'selected' : ''}>${KINDS[k]}</option>`).join('')}</select></label><label>검색 <input id="labSearch" value="${esc(state.search)}" placeholder="업무명·관리번호·구역" /></label><span id="labDutyCount">${filtered.length}건</span>${admin ? `<label class="lab-check"><input id="labShowInactiveDuties" type="checkbox" ${state.showInactiveDuties ? 'checked' : ''} /> 삭제된 업무 표시</label><button class="primary" data-lab-add-duty>+ 부업무 등록</button>` : ''}</div>
-      <p class="lab-muted">아침업무는 청소·정리·검토를 포함합니다. 기기 부 담당은 매일 아침 해당 장비 주변 청소와 점검을 수행합니다.</p>${filtered.some((d) => d.kind === 'group') ? groupTasks() : ''}<div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>ID</th><th>구역</th><th>업무 · 조건</th><th>주기</th><th>담당자</th></tr></thead><tbody id="labDutyRows">${filtered.map(dutyRow).join('') || '<tr><td colspan="5">검색 결과가 없습니다.</td></tr>'}</tbody></table></div></section>`
+      <p class="lab-muted">아침업무는 청소·정리·검토를 포함합니다. 기기 부 담당은 매일 아침 해당 장비 주변 청소와 점검을 수행합니다.</p><div class="lab-table-scroll"><table class="lab-table"><thead><tr><th>ID</th><th>구역</th><th>업무 · 조건</th><th>주기</th><th>담당자</th></tr></thead><tbody id="labDutyRows">${filtered.map(dutyRow).join('') || '<tr><td colspan="5">검색 결과가 없습니다.</td></tr>'}</tbody></table></div></section>`
   }
   function updateDutyRows() {
     const rows = filteredDuties()
     root.querySelector('#labDutyCount').textContent = `${rows.length}건`
-    root.querySelector('.lab-group-tasks:not(.lab-group-tasks-print)')?.remove()
-    if (rows.some((d) => d.kind === 'group')) root.querySelector('.lab-table-scroll').insertAdjacentHTML('beforebegin', groupTasks())
     const tbody = root.querySelector('#labDutyRows')
     tbody.innerHTML = rows.map(dutyRow).join('') || '<tr><td colspan="5">검색 결과가 없습니다.</td></tr>'
     tbody.querySelectorAll('[data-lab-open]').forEach((button) => { button.onclick = () => openAssignment(button) })
