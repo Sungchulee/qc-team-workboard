@@ -778,11 +778,13 @@ export function createLabManagement(supabase, currentProfile) {
     const targetYear = mode === 'rotate' ? state.year + 1 : state.year
     const plan = planLabYear({ people: state.people, duties: state.duties, assignments: state.assignments, targetYear, mode })
     const existing = new Set(state.assignments.map((a) => `${a.duty_id}:${a.assignment_role}:${a.slot}`))
-    const additions = mode === 'fill' ? plan.assignments.filter((a) => !existing.has(`${a.duty_id}:${a.assignment_role}:${a.slot}`)) : plan.assignments
+    const additions = mode === 'fill' ? plan.assignments.filter((a) => !existing.has(`${a.duty_id}:${a.assignment_role}:${a.slot}`))
+      : plan.assignments.filter((a) => !(a.assignment_role === 'primary'
+        && state.duties.some((d) => d.id === a.duty_id && d.kind === 'equipment')))
     state.proposal = { mode, targetYear, plan, additions }
     const dialog = root.querySelector('#labProposalDialog')
     dialog.querySelector('#labProposalTitle').textContent = mode === 'rotate' ? `${targetYear}년 전체 로테이션 미리보기` : `${targetYear}년 빈자리 자동 채우기`
-    dialog.querySelector('#labProposalSummary').innerHTML = `<p>추천 배정 ${additions.length}건 · 인수인계 변경 ${plan.changes.length}건 · 수동 검토 ${plan.gaps.length}자리${mode === 'rotate' ? ` · 같은 기기 유지 ${plan.repeatedEquipment}건` : ''}</p><p>전년 배정과 재직·Level·참여 허용을 기준으로 계산했습니다. 전문 고정업무와 자격 후보가 없는 자리는 관리자 검토 대상으로 남습니다.</p>`
+    dialog.querySelector('#labProposalSummary').innerHTML = `<p>추천 배정 ${additions.length}건 · 인수인계 변경 ${plan.changes.length}건 · 수동 검토 ${plan.gaps.length}자리${mode === 'rotate' ? ` · 같은 기기 유지 ${plan.repeatedEquipment}건` : ''}</p><p>전년 배정과 재직·Level·참여 허용을 기준으로 계산했습니다. 전문 고정업무와 자격 후보가 없는 자리는 관리자 검토 대상으로 남습니다.${mode === 'rotate' ? ' 기기 정 담당은 로테이션에서 제외하고 전년 담당자를 그대로 이어받습니다. 정 담당 변경은 별도로 지정해 주세요.' : ''}</p>`
     const rows = mode === 'fill' ? plan.changes.filter((c) => c.to) : plan.changes
     dialog.querySelector('#labProposalRows').innerHTML = `<h3>변경 제안</h3>${rows.map((c) => `<div class="lab-line"><span>${esc(c.duty.code)} · ${esc(c.duty.title)} ${c.role === 'deputy' ? '(부)' : c.role === 'primary' && c.duty.kind === 'equipment' ? '(정)' : ''}</span><b>${esc(name(c.from))} → ${esc(name(c.to))}</b></div>`).join('') || '<p>새로 배정할 빈자리가 없습니다.</p>'}
       <h3>수동 검토 자리 (${plan.gaps.length})</h3>${plan.gaps.map((g) => `<div class="lab-line"><span>${esc(g.duty.code)} · ${esc(g.duty.title)}</span><small>${esc(g.reason)}</small></div>`).join('') || '<p>추가 검토 자리가 없습니다.</p>'}`
