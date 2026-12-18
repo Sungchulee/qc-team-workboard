@@ -168,6 +168,7 @@
 @media(max-width: 650px) { #labTrack { padding: 12px; } .lab-metrics, .lab-kind-grid { grid-template-columns: repeat(2, 1fr); } .lab-person-form { grid-template-columns: 1fr; } .lab-person-form .lab-wide { grid-column: auto; } .lab-room-sme-row { flex-wrap: wrap; } .lab-room-sme-row b { width: 100%; } .lab-room-sme-row textarea, .lab-room-sme-summary { flex-basis: 100%; } .lab-advice-heading { flex-wrap: wrap; } .lab-advice-group summary { padding: 10px; } .lab-advice-content { padding: 4px 10px 10px; } }
 @page { size: A4 portrait; margin: 6mm; }
 @page labLandscape { size: A4 landscape; margin: 8mm; }
+@page labCompact { size: A4 landscape; margin: 5mm; }
 @media print {
   body:has(#labTrack[data-print="duties"]), body:has(#labTrack[data-print="people"]), body:has(#labTrack[data-print="peopleCompact"]), body:has(#labTrack[data-print="smes"]) { background: white; }
   body:has(#labTrack[data-print="duties"]) .topbar, body:has(#labTrack[data-print="people"]) .topbar, body:has(#labTrack[data-print="peopleCompact"]) .topbar, body:has(#labTrack[data-print="smes"]) .topbar,
@@ -222,6 +223,7 @@
   .lab-print-person li { margin-bottom: .15mm; }
   .lab-print-person li b { color: #334155; }
   .lab-print-person li small { color: #475569; font-size: 7pt; }
+  .lab-person-compact { page: labCompact; }
   .lab-person-compact h2 { font-size: 10pt; margin-bottom: .5mm; }
   .lab-person-compact > p { font-size: 6pt; margin-bottom: .5mm; }
   .lab-person-compact .lab-group-tasks-print { margin-bottom: .5mm; padding: .4mm; font-size: 6pt; }
@@ -229,7 +231,7 @@
   .lab-person-compact .lab-print-person { min-height: 35mm; padding: .6mm; }
   .lab-person-compact .lab-print-person h3 { font-size: 8pt; margin-bottom: .4mm; }
   .lab-person-compact .lab-print-person h3 small { font-size: 6pt; }
-  .lab-person-compact .lab-print-person ul { font-size: 7pt; line-height: 1.1; padding-left: 2.7mm; }
+  .lab-person-compact .lab-print-person ul { font-size: 6.4pt; line-height: 1.06; padding-left: 2.5mm; }
   .lab-person-compact .lab-print-person li { margin-bottom: .1mm; }
   .lab-person-compact .lab-print-person li small { font-size: 6pt; }
   .lab-person-print-page .lab-person-detail { border: .3mm solid #cbd5e1; padding: 2mm; break-inside: avoid; }
