@@ -166,8 +166,8 @@
 .lab-print-only { display: none; }
 @media(max-width: 1000px) { .lab-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lab-kind-grid { grid-template-columns: repeat(3, 1fr); } .lab-columns { grid-template-columns: 1fr; } .track-nav { order: 3; width: 100%; } .topbar { flex-wrap: wrap; height: auto; min-height: 58px; gap: 6px; padding-top: 6px; padding-bottom: 6px; } }
 @media(max-width: 650px) { #labTrack { padding: 12px; } .lab-metrics, .lab-kind-grid { grid-template-columns: repeat(2, 1fr); } .lab-person-form { grid-template-columns: 1fr; } .lab-person-form .lab-wide { grid-column: auto; } .lab-room-sme-row { flex-wrap: wrap; } .lab-room-sme-row b { width: 100%; } .lab-room-sme-row textarea, .lab-room-sme-summary { flex-basis: 100%; } .lab-advice-heading { flex-wrap: wrap; } .lab-advice-group summary { padding: 10px; } .lab-advice-content { padding: 4px 10px 10px; } }
-@page { size: A4 landscape; margin: 8mm; }
-@page labDuty { size: A4 portrait; margin: 6mm; }
+@page { size: A4 portrait; margin: 6mm; }
+@page labLandscape { size: A4 landscape; margin: 8mm; }
 @media print {
   body:has(#labTrack[data-print="duties"]), body:has(#labTrack[data-print="people"]), body:has(#labTrack[data-print="smes"]) { background: white; }
   body:has(#labTrack[data-print="duties"]) .topbar, body:has(#labTrack[data-print="people"]) .topbar, body:has(#labTrack[data-print="smes"]) .topbar,
@@ -175,7 +175,7 @@
   #labTrack { padding: 0; min-height: 0; background: white; }
   #labTrack[data-print="duties"] #labPrintDuties, #labTrack[data-print="people"] #labPrintPeople, #labTrack[data-print="smes"] #labPrintSmes { display: block !important; }
   .lab-print-page { break-after: page; page-break-after: always; color: #111827; font-family: Arial, 'Malgun Gothic', sans-serif; }
-  .lab-duty-print-page, #labPrintDuties .lab-sme-print-page { page: labDuty; }
+  .lab-person-print-page, #labPrintSmes .lab-sme-print-page { page: labLandscape; }
   .lab-print-page:last-child { break-after: auto; page-break-after: auto; }
   .lab-print-page h2 { font-size: 15pt; margin: 0 0 3mm; }
   .lab-print-page > p { font-size: 8pt; margin: 0 0 3mm; }
