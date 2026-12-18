@@ -670,45 +670,27 @@ export function createLabManagement(supabase, currentProfile) {
       ? `<section class="lab-print-page lab-sme-print-page"><h2>Q-Flow · ${state.year} 실별 SME 정 담당 및 수행 업무${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 · 출력일 ${esc(today())} · 연동 실의 기기 정 담당에 반영</p><table><thead><tr><th>담당 실·구역</th><th>SME 정 담당</th><th>담당 업무 요약</th></tr></thead><tbody>${smeRows.map((row) => `<tr><td>${esc(row.room_name)}</td><td>${esc(row.sme_name || '미지정')}</td><td>${esc(row.responsibilities || '미작성')}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 확인'}</footer></section>` : ''
     const areaOf = (d) => d.area?.trim() || '구역 미지정'
     const items = sortedPrintDuties()
-    const dutyRowsPerPage = 32
-    const groups = []
+    const dutyRows = []
+    let lastKind = '', lastArea = ''
     for (const d of items) {
       const area = areaOf(d)
-      const last = groups.at(-1)
-      if (last?.kind === d.kind && last.area === area) last.duties.push(d)
-      else groups.push({ kind: d.kind, area, duties: [d] })
-    }
-    // Keep each area together; split large areas into A4-sized chunks.
-    const printGroups = groups.flatMap((group) => {
-      const chunks = []
-      for (let i = 0; i < group.duties.length; i += 28) {
-        chunks.push({ ...group, duties: group.duties.slice(i, i + 28), continued: i > 0 })
+      if (d.kind !== lastKind) {
+        dutyRows.push({ kindHeader: KINDS[d.kind] || d.kind })
+        if (d.kind === 'group') dutyRows.push({ groupTaskHeader: true })
+        lastKind = d.kind
+        lastArea = ''
       }
-      return chunks
-    })
-    const packGroups = (limit) => {
-      const result = []
-      let rows = [], lastKind = ''
-      for (const group of printGroups) {
-        const extra = group.duties.length + 1 + (lastKind === group.kind ? 0 : group.kind === 'group' ? 2 : 1)
-        if (rows.length && rows.length + extra > limit) {
-          result.push(rows); rows = []; lastKind = ''
-        }
-        if (lastKind !== group.kind) {
-          rows.push({ kindHeader: KINDS[group.kind] || group.kind })
-          if (group.kind === 'group') rows.push({ groupTaskHeader: true })
-        }
-        rows.push({ areaHeader: group.area, continued: group.continued }, ...group.duties)
-        lastKind = group.kind
+      if (area !== lastArea) {
+        dutyRows.push({ areaHeader: area })
+        lastArea = area
       }
-      if (rows.length) result.push(rows)
-      return result
+      dutyRows.push(d)
     }
-    const pages = packGroups(dutyRowsPerPage)
-    const dutyPages = pages.map((rows, i) => page(`전체 배정표 (${i + 1}/${pages.length})`, rows)).join('')
+    // Let the browser fill A4 pages continuously; table headers repeat on each page.
+    const dutyPages = page('전체 배정표', dutyRows)
     const cards = printPersonCards()
     const personPages = Array.from({ length: Math.ceil(cards.length / 6) }, (_, i) => { const selected = cards.slice(i * 6, i * 6 + 6); return `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 6)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p>${selected.some((card) => card.groupAssigned) ? groupTasks(true) : ''}<div class="lab-print-people">${selected.map((card) => card.html).join('')}</div></section>` }).join('')
-    return `<section class="lab-panel lab-print-controls"><h2>A4 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A4 세로 인쇄합니다. 구역이 한 장에 들어가지 않으면 다음 장에 이어지며 페이지 수는 업무량에 따라 달라집니다. 인원별 목록은 재직 중 배정 업무가 있는 인원만 한 장에 최대 6칸으로 A4 가로 인쇄합니다. 실별 SME 표도 A4 가로로 인쇄합니다. 엑셀은 인원별 업무·전체 배정표·실별 SME·조 공통업무 4개 시트를 한 파일로 내려받으며, 각 시트의 인쇄 용지는 A4 가로로 설정됩니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 6)}장)</button><button class="secondary" data-lab-xlsx>전체 엑셀 다운로드 (.xlsx)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
+    return `<section class="lab-panel lab-print-controls"><h2>A4 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A4 세로 인쇄합니다. 내용을 연속으로 배치해 빈 공간을 줄이고, 다음 장에는 표 제목행을 반복합니다. 인원별 목록은 재직 중 배정 업무가 있는 인원만 한 장에 최대 6칸으로 A4 가로 인쇄합니다. 실별 SME 표도 A4 가로로 인쇄합니다. 엑셀은 인원별 업무·전체 배정표·실별 SME·조 공통업무 4개 시트를 한 파일로 내려받으며, 각 시트의 인쇄 용지는 A4 가로로 설정됩니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 6)}장)</button><button class="secondary" data-lab-xlsx>전체 엑셀 다운로드 (.xlsx)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
   }
   function assignmentDialog() {
     return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form" novalidate><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />
