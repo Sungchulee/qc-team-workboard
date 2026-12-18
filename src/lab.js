@@ -240,7 +240,7 @@ export function createLabManagement(supabase, currentProfile) {
     <div><h1>시험실관리 · ${state.year} <span class="lab-publish-badge ${state.published ? 'published' : ''}">${state.published ? '게시 확정' : '배정안 검토 중'}</span></h1><p>연간 부업무 배정 · 중도 변경은 관리자 확정 후 이력에 기록</p></div>
     <div class="lab-year-actions"><label>운영 연도 <select id="labYear">${state.years.map((y) => `<option value="${y.year}" ${y.year === state.year ? 'selected' : ''}>${y.year}</option>`).join('')}</select></label>${admin ? `<button class="secondary" data-lab-publish>${state.published ? '검토 상태로 전환' : '게시 확정'}</button>` : ''}<button class="secondary" data-lab-refresh>새로고침</button></div>
   </div><nav class="lab-tabs">${[
-    ['overview', '현황'], ['duties', '전체 배정표'], ['people', '인원마스터'], ['smes', '실별 SME'], ['history', '변경이력'], ['print', 'A3 출력']
+    ['overview', '현황'], ['duties', '전체 배정표'], ['people', '인원마스터'], ['smes', '실별 SME'], ['history', '변경이력'], ['print', '게시용']
   ].map(([key, label]) => `<button type="button" data-lab-tab="${key}" class="${state.tab === key ? 'active' : ''}">${label}</button>`).join('')}</nav>`
   function render() {
     if (state.error) {
@@ -659,9 +659,9 @@ export function createLabManagement(supabase, currentProfile) {
         const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter(({ d }) => d?.active)
           .sort((a, b) => TYPES.indexOf(a.d.kind) - TYPES.indexOf(b.d.kind) || a.d.code.localeCompare(b.d.code))
         if (!items.length) return []
-        const total = Math.ceil(items.length / 12)
+        const total = Math.ceil(items.length / 9)
         return Array.from({ length: total }, (_, i) => ({ groupAssigned: items.some(({ d }) => d.kind === 'group'), html: `<div class="lab-print-person"><h3>${esc(p.name)} ${total > 1 ? `(${i + 1}/${total})` : ''}<small>${esc(p.team)} · ${esc(p.employment)} · ${items.length}건 · ${scoreText(items.reduce((sum, x) => sum + dutyWeight(x.d, x.a.assignment_role, x.a.slot), 0))}점</small></h3>
-          <ul>${items.slice(i * 12, i * 12 + 12).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>· ${esc(d.area || '구역 미지정')}</small></li>`).join('')}</ul></div>` }))
+          <ul>${items.slice(i * 9, i * 9 + 9).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>· ${esc(d.area || '구역 미지정')}</small></li>`).join('')}</ul></div>` }))
       })
   }
   function printView() {
@@ -670,7 +670,7 @@ export function createLabManagement(supabase, currentProfile) {
       ? `<section class="lab-print-page lab-sme-print-page"><h2>Q-Flow · ${state.year} 실별 SME 정 담당 및 수행 업무${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 · 출력일 ${esc(today())} · 연동 실의 기기 정 담당에 반영</p><table><thead><tr><th>담당 실·구역</th><th>SME 정 담당</th><th>담당 업무 요약</th></tr></thead><tbody>${smeRows.map((row) => `<tr><td>${esc(row.room_name)}</td><td>${esc(row.sme_name || '미지정')}</td><td>${esc(row.responsibilities || '미작성')}</td></tr>`).join('')}</tbody></table><footer>Q-Flow · ${state.published ? '게시 확정 배정' : '초안 · 게시 전 확인'}</footer></section>` : ''
     const areaOf = (d) => d.area?.trim() || '구역 미지정'
     const items = sortedPrintDuties()
-    const maxDutyPages = smePrintPage ? 4 : 5
+    const dutyRowsPerPage = 32
     const groups = []
     for (const d of items) {
       const area = areaOf(d)
@@ -678,11 +678,11 @@ export function createLabManagement(supabase, currentProfile) {
       if (last?.kind === d.kind && last.area === area) last.duties.push(d)
       else groups.push({ kind: d.kind, area, duties: [d] })
     }
-    // Keep each area together; split only an area that cannot fit on one A3 sheet.
+    // Keep each area together; split large areas into A4-sized chunks.
     const printGroups = groups.flatMap((group) => {
       const chunks = []
-      for (let i = 0; i < group.duties.length; i += 80) {
-        chunks.push({ ...group, duties: group.duties.slice(i, i + 80), continued: i > 0 })
+      for (let i = 0; i < group.duties.length; i += 28) {
+        chunks.push({ ...group, duties: group.duties.slice(i, i + 28), continued: i > 0 })
       }
       return chunks
     })
@@ -704,18 +704,11 @@ export function createLabManagement(supabase, currentProfile) {
       if (rows.length) result.push(rows)
       return result
     }
-    let low = Math.max(1, ...printGroups.map((g) => g.duties.length + (g.kind === 'group' ? 3 : 2)))
-    let high = Math.max(low, items.length + printGroups.length * 2)
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2)
-      if (packGroups(middle).length <= maxDutyPages) high = middle
-      else low = middle + 1
-    }
-    const pages = packGroups(low)
+    const pages = packGroups(dutyRowsPerPage)
     const dutyPages = pages.map((rows, i) => page(`전체 배정표 (${i + 1}/${pages.length})`, rows)).join('')
     const cards = printPersonCards()
-    const personPages = Array.from({ length: Math.ceil(cards.length / 12) }, (_, i) => { const selected = cards.slice(i * 12, i * 12 + 12); return `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 12)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p>${selected.some((card) => card.groupAssigned) ? groupTasks(true) : ''}<div class="lab-print-people">${selected.map((card) => card.html).join('')}</div></section>` }).join('')
-    return `<section class="lab-panel lab-print-controls"><h2>A3 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A3 세로 최대 5장(실별 SME 표 포함)에 인쇄합니다. 인원별 목록은 재직 중이고 배정 업무가 있는 인원만 한 장에 최대 12칸으로 A3 가로 인쇄합니다. 엑셀은 한 파일에 인원별 업무·전체 배정표·실별 SME·조 공통업무 4개 시트가 포함됩니다. 파일을 열면 인원별 업무가 첫 시트에 바로 표시되고, 전체 배정표는 두 번째 시트에 있습니다. 각 시트는 A3 가로 인쇄로 설정됩니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄 (1장)</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 12)}장)</button><button class="secondary" data-lab-xlsx>전체 엑셀 다운로드 (.xlsx)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
+    const personPages = Array.from({ length: Math.ceil(cards.length / 6) }, (_, i) => { const selected = cards.slice(i * 6, i * 6 + 6); return `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 6)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p>${selected.some((card) => card.groupAssigned) ? groupTasks(true) : ''}<div class="lab-print-people">${selected.map((card) => card.html).join('')}</div></section>` }).join('')
+    return `<section class="lab-panel lab-print-controls"><h2>A4 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A4 세로 인쇄합니다. 구역이 한 장에 들어가지 않으면 다음 장에 이어지며 페이지 수는 업무량에 따라 달라집니다. 인원별 목록은 재직 중 배정 업무가 있는 인원만 한 장에 최대 6칸으로 A4 가로 인쇄합니다. 실별 SME 표도 A4 가로로 인쇄합니다. 엑셀은 인원별 업무·전체 배정표·실별 SME·조 공통업무 4개 시트를 한 파일로 내려받으며, 각 시트의 인쇄 용지는 A4 가로로 설정됩니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 6)}장)</button><button class="secondary" data-lab-xlsx>전체 엑셀 다운로드 (.xlsx)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}${smePrintPage}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
   }
   function assignmentDialog() {
     return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form" novalidate><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />
