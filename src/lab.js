@@ -652,16 +652,16 @@ export function createLabManagement(supabase, currentProfile) {
     link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 60000)
   }
-  function printPersonCards() {
+  function printPersonCards(maxDuties = 9) {
     return state.people.filter(isAvailable)
       .sort((a, b) => a.name.localeCompare(b.name, 'ko-KR') || String(a.source_code || '').localeCompare(String(b.source_code || '')))
       .flatMap((p) => {
         const items = state.assignments.filter((a) => a.person_id === p.id).map((a) => ({ a, d: dutiesById().get(a.duty_id) })).filter(({ d }) => d?.active)
           .sort((a, b) => TYPES.indexOf(a.d.kind) - TYPES.indexOf(b.d.kind) || a.d.code.localeCompare(b.d.code))
         if (!items.length) return []
-        const total = Math.ceil(items.length / 9)
+        const total = Math.ceil(items.length / maxDuties)
         return Array.from({ length: total }, (_, i) => ({ groupAssigned: items.some(({ d }) => d.kind === 'group'), html: `<div class="lab-print-person"><h3>${esc(p.name)} ${total > 1 ? `(${i + 1}/${total})` : ''}<small>${esc(p.team)} · ${esc(p.employment)} · ${items.length}건 · ${scoreText(items.reduce((sum, x) => sum + dutyWeight(x.d, x.a.assignment_role, x.a.slot), 0))}점</small></h3>
-          <ul>${items.slice(i * 9, i * 9 + 9).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>· ${esc(d.area || '구역 미지정')}</small></li>`).join('')}</ul></div>` }))
+          <ul>${items.slice(i * maxDuties, i * maxDuties + maxDuties).map(({ a, d }) => `<li><b>${esc(KINDS[d.kind])}${d.kind === 'equipment' ? a.assignment_role === 'primary' ? ' 정' : ' 부' : ''}</b> ${esc(d.title)} <small>· ${esc(d.area || '구역 미지정')}</small></li>`).join('')}</ul></div>` }))
       })
   }
   function printView() {
@@ -689,8 +689,14 @@ export function createLabManagement(supabase, currentProfile) {
     // Let the browser fill A4 pages continuously; table headers repeat on each page.
     const dutyPages = page('전체 배정표', dutyRows)
     const cards = printPersonCards()
-    const personPages = Array.from({ length: Math.ceil(cards.length / 9) }, (_, i) => { const selected = cards.slice(i * 9, i * 9 + 9); return `<section class="lab-print-page lab-person-print-page"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(cards.length / 9)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p>${selected.some((card) => card.groupAssigned) ? groupTasks(true) : ''}<div class="lab-print-people">${selected.map((card) => card.html).join('')}</div></section>` }).join('')
-    return `<section class="lab-panel lab-print-controls"><h2>A4 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A4 세로 인쇄합니다. 내용을 연속으로 배치해 빈 공간을 줄이고, 다음 장에는 표 제목행을 반복합니다. 인쇄 창에서 프린터의 용지 크기가 A3로 표시되면 A4로 선택해 주세요. 인원별 목록은 재직 중 배정 업무가 있는 인원만 한 장에 최대 9칸으로 A4 가로 인쇄합니다. 실별 SME 표도 A4 가로로 인쇄합니다. 엑셀은 인원별 업무·전체 배정표·실별 SME·조 공통업무 4개 시트를 한 파일로 내려받으며, 각 시트의 인쇄 용지는 A4 가로로 설정됩니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 인쇄 (약 ${Math.ceil(cards.length / 9)}장)</button><button class="secondary" data-lab-xlsx>전체 엑셀 다운로드 (.xlsx)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${personPages}</div>`
+    const compactCards = printPersonCards(5)
+    const personPages = (personCards, perPage, compact = false) => Array.from({ length: Math.ceil(personCards.length / perPage) }, (_, i) => {
+      const selected = personCards.slice(i * perPage, i * perPage + perPage)
+      return `<section class="lab-print-page lab-person-print-page${compact ? ' lab-person-compact' : ''}"><h2>Q-Flow · ${state.year} 인원별 담당업무 (${i + 1}/${Math.ceil(personCards.length / perPage)})${state.published ? '' : ' · 검토용'}</h2><p>연간 시험실관리 부업무 · 출력일 ${esc(today())} · ${esc(EQUIPMENT_MORNING)} · 아침업무: 청소·정리·검토 (최소 Level은 업무별 설정)</p>${selected.some((card) => card.groupAssigned) ? groupTasks(true) : ''}<div class="lab-print-people">${selected.map((card) => card.html).join('')}</div></section>`
+    }).join('')
+    const normalPersonPages = personPages(cards, 9)
+    const compactPersonPages = personPages(compactCards, 16, true)
+    return `<section class="lab-panel lab-print-controls"><h2>A4 게시용 출력</h2><p>전체 배정표는 업무유형 → 구역 → 장비관리번호 → 업무명순으로 A4 세로 인쇄합니다. 내용을 연속으로 배치해 빈 공간을 줄이고, 다음 장에는 표 제목행을 반복합니다. 인쇄 창에서 프린터의 용지 크기가 A3로 표시되면 A4로 선택해 주세요. 인원별 목록은 A4 가로로 9칸 또는 16칸 압축형을 선택해 인쇄합니다. 16칸 압축형은 긴 업무 목록을 여러 카드로 나눕니다. 실별 SME 표도 A4 가로로 인쇄합니다. 엑셀은 인원별 업무·전체 배정표·실별 SME·조 공통업무 4개 시트를 한 파일로 내려받으며, 각 시트의 인쇄 용지는 A4 가로로 설정됩니다.</p><button class="primary" data-lab-print="duties">전체 배정표 인쇄</button><button class="secondary" data-lab-print="smes" ${smePrintPage ? '' : 'disabled'}>실별 SME 표 인쇄</button><button class="secondary" data-lab-print="people" ${cards.length ? '' : 'disabled'}>인원별 업무 9칸 인쇄 (약 ${Math.ceil(cards.length / 9)}장)</button><button class="secondary" data-lab-print="peopleCompact" ${compactCards.length ? '' : 'disabled'}>인원별 업무 16칸 인쇄 (약 ${Math.ceil(compactCards.length / 16)}장)</button><button class="secondary" data-lab-xlsx>전체 엑셀 다운로드 (.xlsx)</button></section><div id="labPrintDuties" class="lab-print-only">${dutyPages}</div><div id="labPrintSmes" class="lab-print-only">${smePrintPage}</div><div id="labPrintPeople" class="lab-print-only">${normalPersonPages}</div><div id="labPrintPeopleCompact" class="lab-print-only">${compactPersonPages}</div>`
   }
   function assignmentDialog() {
     return `<dialog id="labAssignDialog" class="lab-dialog"><form id="labAssignForm" class="form" novalidate><h2>업무 담당 변경</h2><p id="labAssignTitle"></p><p id="labAssignFrom"></p><input name="duty_id" type="hidden" /><input name="role" type="hidden" /><input name="slot" type="hidden" />
